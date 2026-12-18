@@ -72,6 +72,35 @@ An `Entitlement` is named as StoreKit 2 names the same things, with StoreKit's o
 
 Outside SwiftUI views (a class, a view model), use `TaoolPurchases.shared` on the main actor. It's `@Observable`.
 
+### Replacing hasAccess
+
+TaoolKit 1.3 and earlier had `purchases.hasAccess`. 1.4 removed it: any purchase made it true, so a sticker pack unlocked as much as Pro did. Builds already out keep working as they are. The app stops compiling only once it updates the package, with an error at each use.
+
+1. Build the app, or search it for `hasAccess`, and list every use. Leave an app's own property of that name; only TaoolPurchases' is gone.
+2. For each one, find what it unlocks: Pro, Pro+, a single item. Ask the developer when the code doesn't say.
+3. Replace it with the first of these that fits:
+
+```swift
+// Before
+if purchases.hasAccess { ProFeatures() }
+
+// 1. An access group (step 3 has where its constant comes from). The best choice: a product added later needs no app update.
+if purchases.has(.pro) { ProFeatures() }
+
+// 2. No access group for it: every product ID that unlocks it.
+if purchases.has("com.example.pro.monthly", "com.example.pro.yearly") { ProFeatures() }
+
+// 3. The app sells one thing only: exactly what hasAccess did.
+if !purchases.currentEntitlements.isEmpty { ProFeatures() }
+```
+
+- With product IDs, list those no longer on sale too, and lifetime purchases: someone who still has one loses access if it's missing.
+- Never use the third in an app that sells several things, or plans to.
+- `!purchases.hasAccess`, which shows a paywall, becomes `!purchases.has(.pro)`. In an app with several levels, it asks about the level that paywall sells.
+- Grants need nothing more: each counts as the product it was given for, in all three.
+
+4. Check it: a user with each product gets what it unlocks and nothing else, and one with none sees the paywall.
+
 ## 5. Purchases: add the options, and record the result
 
 Keep the app's purchase call, at every place the app makes one. Add TaoolKit's options, so Apple's transaction names the signed-in user, and record the result:

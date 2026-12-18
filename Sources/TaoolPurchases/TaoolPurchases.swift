@@ -78,6 +78,10 @@ public final class TaoolPurchases {
         currentEntitlements.first { productIDs.contains($0.productID) }
     }
 
+    /// Removed in 1.4.0: any purchase made it true, whatever it was of. Kept so the compiler says what to write instead.
+    @available(*, unavailable, message: "Check what gives access: has(.pro), an access group, or has(\"com.example.pro\"), a product ID. An app that sells one thing can keep the old check with !currentEntitlements.isEmpty. How: https://github.com/taoolcom/taool-swift/blob/main/docs/integrate-purchases.md#replacing-hasaccess")
+    public var hasAccess: Bool { !currentEntitlements.isEmpty }
+
     /// With your users signed in: this Apple Account has a subscription, but another of your users
     /// restored or bought it, so it isn't this user's. Say so, and offer Restore Purchases, which
     /// moves it here.

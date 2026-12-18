@@ -36,6 +36,10 @@ Every product uses the same key, from the taool app's TaoolKit page. It identifi
 
 **Two keys, two hosts, never mixed.** TaoolKit in your app calls `kit.taool.com` with that public key (`taool_public_…`). Your server, if you have one, calls `api.taool.com` with the app's server key (`taool_secret_…`, from the app's Server Keys in the taool app), kept in its secrets, never in the app. No request takes both.
 
+### Upgrading
+
+**From 1.3 or earlier, with TaoolPurchases:** `hasAccess` is gone since 1.4, so an app that uses it stops compiling once it updates, with an error that says what to write instead. Ask what each use unlocks: `purchases.has(.pro)`, an access group, or `purchases.has("com.example.pro")`, a product ID. An app that sells one thing can keep the old check with `!purchases.currentEntitlements.isEmpty`. Builds already out keep working. Step by step, for you or your coding agent: [Replacing hasAccess](docs/integrate-purchases.md#replacing-hasaccess).
+
 ## Update prompts (TaoolUpdates)
 
 `iOS` `iPadOS` `macOS`
