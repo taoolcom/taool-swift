@@ -1,6 +1,6 @@
 # Adding taool's in-app purchases (for coding agents)
 
-Follow these steps to add TaoolKit's `TaoolPurchases` product to an iOS or macOS app that sells in-app purchases with StoreKit 2: subscriptions, lifetime unlocks, or items such as a city guide. It tells the app who has access to what: StoreKit's own answer, adjusted by taool (grants the developer gives, and with sign-in, a subscription that moved to another of the app's users). The app's own StoreKit code keeps doing the buying.
+Follow these steps to add TaoolKit's `TaoolPurchases` product to an iOS or macOS app that sells in-app purchases with StoreKit 2: subscriptions, lifetime unlocks, or items such as a city guide. It tells the app who has access to what: StoreKit's own answer, adjusted by taool (grants the developer gives, and with sign-in, a subscription that moved to another of the app's users). The app checks **access groups** (`purchases.has(.pro)`), never product IDs, so a new product (a price test, another period, a lifetime unlock) unlocks the right part of the app with no app update. The app's own StoreKit code keeps doing the buying.
 
 **The app's server** can take taool's webhooks for purchase events and ask taool who has access: see [Your server](#your-server-optional), the last section. If that's all the prompt asks for, go straight there.
 
@@ -37,25 +37,42 @@ WindowGroup {
 - **`userID`:** if the app has accounts, pass the signed-in user's ID as a String (a UUID's `uuidString`), read from wherever the app keeps its session, so it updates as users sign in and out, and `nil` while no one is signed in. If the app has no accounts, leave `userID` out: `.taoolPurchases(key: "taool_public_REPLACE_ME")`. If the app also has `.taoolFlags`, pass it the same `userID`: the two share one signed-in user. A `nil` in the first 3 seconds after the first modifier, while the session may still be loading at launch, doesn't sign anyone out; after that, `nil` means no one is signed in.
 - A view that reads `@Environment(TaoolPurchases.self)` in a scene without the modifier crashes, as SwiftUI does for any missing environment object, so cover every scene.
 
-## 3. Read access from TaoolKit
+## 3. Add the access groups
 
-Find where the app decides whether a user has access (often a store or manager class looping over `Transaction.currentEntitlements`, or `subscriptionStatusTask`). Replace the answer with TaoolKit's, keeping the app's own structure. A non-renewing subscription is the one exception: StoreKit keeps it after it ends and never says how long it lasts, so TaoolKit gives no access for it, and the app's own check for those stays:
+An **access group** is what unlocks a part of the app, under a key taool keeps for it (`pro`): one of Apple's subscription groups (all of it, or from a level up), the lifetime purchases the developer adds to it in the taool app, and the other access groups that unlock it too (Pro+ unlocking Pro). taool makes one for each of the app's subscription groups. Checking one rather than product IDs keeps a build already out right: a list of product IDs in it would give nothing to someone who bought a product added since (a price test, another period, a lifetime unlock).
+
+Ask the developer for the constants: the taool app's Access page (TaoolKit page → Access → the app) has **Copy Swift**, which writes one per access group, its key with its fallback. Put them in the app as they are, in a file of their own (`TaoolAccess+App.swift`), and never write a key, a subscription group or a product ID in them by hand:
+
+```swift
+import TaoolPurchases
+
+extension TaoolAccess {
+    /// App Store Connect: "Pro" (21482736), with Pro Lifetime.
+    static let pro = TaoolAccess("pro", subscriptionGroups: ["21482736"], products: ["com.example.pro.lifetime"])
+}
+```
+
+A constant's subscription groups and products are its fallback, what unlocks it until the device has heard from taool (a first launch offline) and whenever taool has no access group by its key; once heard, taool's wins, so a lifetime purchase the developer adds later unlocks it from the app's next launch, with no app update. Nothing waits for taool: the last access groups heard are kept on the device. A key renamed in the taool app keeps working for builds already out. If the app sells only items (city guides, sticker packs) and no subscriptions or lifetime unlocks, it needs no access groups: skip to step 4 and check each item by its product ID.
+
+## 4. Read access from TaoolKit
+
+Find where the app decides whether a user has access (often a store or manager class looping over `Transaction.currentEntitlements`, or `subscriptionStatusTask`). Replace the answer with TaoolKit's, keeping the app's own structure, and every list of product IDs it checks with the access group it stands for. A non-renewing subscription is the one exception: StoreKit keeps it after it ends and never says how long it lasts, so TaoolKit gives no access for it, and the app's own check for those stays:
 
 ```swift
 @Environment(TaoolPurchases.self) private var purchases
 
-purchases.hasAccess                                               // anything gives access: an app that sells one thing
-purchases.has("com.example.pro.yearly", "com.example.pro.monthly")   // any of these products
-purchases.has("com.example.guide.paris")                          // an item bought for good
-purchases.currentEntitlement(for: "com.example.pro.yearly")       // its details, nil without access
-purchases.isOnAnotherAccount                                      // with accounts: another user has this Apple Account's subscription
+purchases.has(.pro)                                  // an access group: a subscription in its group, or one of its purchases or grants
+purchases.has(.pro, .proPlus)                        // any of several
+purchases.currentEntitlement(for: .pro)              // its details, nil without access
+purchases.has("com.example.guide.paris")             // an item no access group has, by its product ID
+purchases.isOnAnotherAccount                         // with accounts: another user has this Apple Account's subscription
 ```
 
-An `Entitlement` is named as StoreKit 2 names the same things, with StoreKit's own types: `productID`, `purchaseDate`, `originalPurchaseDate`, `expirationDate` (nil for a purchase that's for good), `offer` (`type`, `paymentMode`, `id`, as `Transaction.Offer`; `isTrial` for short), `willAutoRenew`, `state` (`.subscribed`, or `.inGracePeriod` while Apple retries a failed renewal), `ownershipType` (`.purchased` or `.familyShared`), `environment`, `subscriptionGroupID` and `originalTransactionID` (StoreKit's `originalID`), and `isGrant` for access you gave in taool. Where the app unlocks per product (several tiers, or items), use `has(_:)` with that product's IDs, never `hasAccess`, which any purchase makes true.
+An `Entitlement` is named as StoreKit 2 names the same things, with StoreKit's own types: `productID`, `purchaseDate`, `originalPurchaseDate`, `expirationDate` (nil for a purchase that's for good), `offer` (`type`, `paymentMode`, `id`, as `Transaction.Offer`; `isTrial` for short), `willAutoRenew`, `state` (`.subscribed`, or `.inGracePeriod` while Apple retries a failed renewal), `ownershipType` (`.purchased` or `.familyShared`), `environment`, `subscriptionGroupID` and `originalTransactionID` (StoreKit's `originalID`), and `isGrant` for access you gave in taool. Check an access group (`.pro`, each tier's for several), never a subscription's product IDs, and an item bought once by its product ID. There's no check for "anything at all": a sticker pack would make it true.
 
 Outside SwiftUI views (a class, a view model), use `TaoolPurchases.shared` on the main actor. It's `@Observable`.
 
-## 4. Purchases: add the options, and record the result
+## 5. Purchases: add the options, and record the result
 
 Keep the app's purchase call, at every place the app makes one. Add TaoolKit's options, so Apple's transaction names the signed-in user, and record the result:
 
@@ -71,7 +88,7 @@ If the app merges its own options (a promotional offer), add `purchases.purchase
 
 **Never remove the app's `transaction.finish()` calls or its `Transaction.updates` listener that finishes transactions.** TaoolKit only observes.
 
-## 5. Restore Purchases
+## 6. Restore Purchases
 
 Where the app's Restore button calls `AppStore.sync()`, call TaoolKit instead (it calls `AppStore.sync()` itself):
 
@@ -83,17 +100,17 @@ With accounts, this is what moves a subscription to the user restoring.
 
 If the app has an account or support screen, a **Check Access** button can call `await purchases.refresh()`: it reads StoreKit again and asks taool at once for what it keeps about this Apple Account (grants the developer gives, and with accounts a subscription that's another user's), but never calls `AppStore.sync()`, so nothing asks the user to sign in, and it moves nothing. It's optional: every cold launch of the app does the same, so restarting the app shows a grant too. Don't call it on a timer or on every appearance. The same screen can show `await TaoolAnalytics.appTransactionID()` (there with `import TaoolPurchases`), which the developer finds the user by in the taool app to give them access.
 
-## 6. Show "in use by another account" (apps with accounts)
+## 7. Show "in use by another account" (apps with accounts)
 
 Where the paywall or settings show the subscription state, add a line for `purchases.isOnAnotherAccount`: this Apple Account pays, but the subscription is another of the app's users'. Offer Restore Purchases there.
 
-## 7. Analytics (ask the developer)
+## 8. Analytics (ask the developer)
 
 The check-in is TaoolAnalytics', which `TaoolPurchases` includes. The default is standard analytics (app version, TaoolKit version, platform, App Store country, the app's language, the user's preferred language and the device's region). Expanded analytics (last opened, opens and the days they were on, OS version, device kind and model) are switched on in the taool app, with no code. Leave `analytics` out (`.automatic`, recommended), so the developer switches between the two in the taool app. Only if the developer wants to promise less, add a code override, which the taool app can't change: `analytics: .minimal` (nothing beyond what access needs) or `.standard` (never expanded). Tell the developer their App Store privacy answers should include purchase history (app functionality and analytics) and user ID (app functionality and analytics), not used for tracking, which TaoolKit's privacy manifests declare as not linked to the user; they answer linked if the app passes its own user IDs as `userID`, as an app with accounts does. Expanded analytics aren't in TaoolKit's manifest, since most apps leave them off: only if the developer will turn them on, add product interaction and other diagnostic data (analytics, not used for tracking, linked as above; the device's model is diagnostic data too) to the app's own `PrivacyInfo.xcprivacy`, and tell them to add the same to their App Store privacy answers first.
 
-## 8. Check
+## 9. Check
 
-Build the app. Run it, buy a sandbox purchase, and confirm `has(_:)` with its product ID turns true. In the taool app, the app's Subscriptions page shows TaoolKit's last report under Status, and the TaoolKit page's Purchases card when the app last checked in.
+Build the app. Run it, buy a sandbox purchase, and confirm `has(_:)` with its access group turns true. In the taool app, the app's Subscriptions page shows TaoolKit's last report under Status, and the TaoolKit page's Purchases card when the app last checked in.
 
 ## Your server (optional)
 
@@ -213,7 +230,7 @@ It answers for one user or Apple Account per request, with no list of everyone w
 
 ```json
 {
-  "entitled": true,
+  "groups": ["pro"],
   "entitlements": [
     { "productId": "com.example.pro.yearly", "source": "purchase", "environment": "production",
       "expirationDate": "2027-10-09T07:59:41Z", "willAutoRenew": true, "renewalProductId": "com.example.pro.yearly", "periodType": "normal",
@@ -223,9 +240,9 @@ It answers for one user or Apple Account per request, with no list of everyone w
 }
 ```
 
-- `entitled` is left out when nothing gives access. `source`: `purchase`, `familySharing` or `grant`. A grant without an end has no `expirationDate`. `inGracePeriod` is there while Apple retries a failed renewal and access continues.
+- `groups`: the access groups the user has, by their keys (`["pro"]`), a renamed group's past keys too, as `has(.pro)` checks them in the app. Check those for access: every period of a subscription, a price test's product, a lifetime purchase and a grant all count. `entitlements`: what gives it, each by its product. Check a product ID only for an item bought once (a sticker pack), never a subscription's, whose other periods are other products. Both are empty when the user has nothing. `source`: `purchase`, `familySharing` or `grant`. A grant without an end has no `expirationDate`. `inGracePeriod` is there while Apple retries a failed renewal and access continues.
 - `renewalProductId` is what a subscription's next renewal is for: another product than `productId` while a downgrade, or a crossgrade to another length, waits for it.
-- A user's subscriptions are those that are theirs now (a restore by another user moves one away), plus grants to them or to the Apple Accounts they've been signed in on.
+- A user's subscriptions and lifetime purchases are those that are theirs now (a restore by another user moves one away), plus grants to them or to the Apple Accounts they've been signed in on.
 
 **An Apple Account's access, for an app without sign-in:** `POST https://api.taool.com/v1/purchases/{bundleId}/apple-accounts` with `{ "appTransaction": "…" }`, the JWS of StoreKit's `AppTransaction.shared` (`jwsRepresentation`) the app sends its server. Same answer. A bare `appTransactionId` is never enough, since anyone could send one; Apple's signature proves it. `400 invalid_app_transaction` when it isn't Apple's, or another app's.
 
@@ -239,13 +256,19 @@ builder.Services.AddHttpClient("taool", c =>
     c.Timeout = TimeSpan.FromSeconds(5);
 });
 
-public sealed record TaoolEntitlements(bool Entitled, List<TaoolEntitlement> Entitlements);
+public sealed record TaoolEntitlements(List<string> Groups, List<TaoolEntitlement> Entitlements)
+{
+    public bool Has(string group) => Groups.Contains(group);
+    public bool HasProduct(string productId) => Entitlements.Exists(e => e.ProductId == productId);
+}
 public sealed record TaoolEntitlement(string ProductId, string Source, DateTime? ExpirationDate, bool WillAutoRenew, long? GrantId);
 
 public static async Task<TaoolEntitlements> EntitlementsAsync(IHttpClientFactory http, string userId, CancellationToken ct) =>
     await http.CreateClient("taool").GetFromJsonAsync<TaoolEntitlements>($"users/{Uri.EscapeDataString(userId)}", ct)
-    ?? new(false, []);
+    ?? new([], []);
 ```
+
+`(await EntitlementsAsync(http, userId, ct)).Has("pro")` for Pro, `HasProduct("com.example.stickers")` for an item.
 
 Decide what to do when taool can't be reached: most servers keep the last answer they had.
 
@@ -254,7 +277,7 @@ Decide what to do when taool can't be reached: most servers keep the last answer
 Free access the developer gives, to a tester or for a support case. Never codes redeemed in the app, which App Review forbids.
 
 - **Give:** `POST https://api.taool.com/v1/purchases/{bundleId}/grants` with `{ "userId": "…", "productId": "com.example.pro.yearly", "expirationDate": "2026-12-31T00:00:00Z", "note": "Beta tester" }`, or `appTransactionId` in place of `userId` for an Apple Account taool has seen. `expirationDate` and `note` (200 characters) are optional. Answers `{ "grant": { "id": 42, … } }`.
-- **Who sees it:** one to an `appTransactionId` reaches TaoolKit on that Apple Account's devices at its next check-in, and this API. One to a `userId` reaches only this API: TaoolKit never reads anything by user ID, which anyone could claim from a device, so an app that unlocks from TaoolKit alone needs grants to its Apple Accounts (as the taool app gives them).
+- **Who sees it:** one to an `appTransactionId` reaches TaoolKit on that Apple Account's devices at its next check-in, and this API. taool signs what it tells a device about grants, and TaoolKit checks the signature, the app and the Apple Account before giving access, so a grant can't be added on the device or handed to another Apple Account; a device that can't reach taool keeps one for up to 30 days. One to a `userId` reaches only this API: TaoolKit never reads anything by user ID, which anyone could claim from a device, so an app that unlocks from TaoolKit alone needs grants to its Apple Accounts (as the taool app gives them).
 - **End early:** `DELETE https://api.taool.com/v1/purchases/{bundleId}/grants/{id}`, 204; 404 when it's ended already.
 - The developer can also give and end access on a customer's page in the taool app.
 
@@ -267,5 +290,5 @@ Each taool account can have two server keys working for an app at once: to rotat
 ### Check the server
 
 1. In the taool app, Webhooks → the webhook → Send Test Event: the server should answer 2xx, and the app shows the status it got. Then a sandbox purchase in a TestFlight build should POST `subscription.started` within a minute or two.
-2. `curl -H "Authorization: Bearer taool_secret_…" https://api.taool.com/v1/purchases/{bundleId}/users/{userId}` for a user who bought in the sandbox should answer `"entitled": true`.
+2. `curl -H "Authorization: Bearer taool_secret_…" https://api.taool.com/v1/purchases/{bundleId}/users/{userId}` for a user who bought in the sandbox should answer `"groups": ["pro"]`, the group's key on the taool app's Access page.
 3. Give that user a grant from the server, check it shows on the customer's page in the taool app, and end it.

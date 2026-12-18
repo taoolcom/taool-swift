@@ -54,15 +54,31 @@ struct WhatsNewModifier: ViewModifier {
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var shown: PresentedWhatsNew?
+    /// This scene, whose sheet `KitCovers` keeps apart from another window's.
+    @State private var scene = UUID()
 
     private var requirement: ServerRequirement { .shared }
     private var state: WhatsNewState { .shared }
+    /// Its sheet in `KitCovers`.
+    private static let sheetOwner = "whatsNew"
     /// Every scene's answer (`UpdateState`): the live page, and what the sheet needs besides. None without a key.
     private var check: TaoolUpdates.CheckResult { UpdateState.shared.result(for: key) }
 
     func body(content: Content) -> some View {
         content
-            .sheet(item: $shown) { WhatsNewSheet(shown: $0) }
+            // Never two of TaoolKit's sheets at once: an announcement's waits for this one, and this one for an announcement's. Covering
+            // from when it's on screen, so one SwiftUI refuses (a sheet of the app's own is up) never covers the launch.
+            .sheet(item: $shown) {
+                WhatsNewSheet(shown: $0)
+                    .onAppear { KitCovers.shared.sheet(Self.sheetOwner, in: scene, isUp: true) }
+                    .onDisappear { KitCovers.shared.sheet(Self.sheetOwner, in: scene, isUp: false) }
+            }
+            .onDisappear { KitCovers.shared.sheet(Self.sheetOwner, in: scene, isUp: false) }
+            .onChange(of: KitCovers.shared.isCovered(besides: Self.sheetOwner)) {
+                // Shown only to an active scene, never a window behind.
+                guard scenePhase == .active else { return }
+                Task { await showIfDue() }
+            }
             // Held back until the app's own onboarding or sheet is done.
             .onChange(of: mode) { Task { await showIfDue() } }
             // A request is one scene's, the first active one to see it.
@@ -92,12 +108,18 @@ struct WhatsNewModifier: ViewModifier {
     /// Shows the live page once per version to a user who had the app before it, when the app
     /// isn't holding it back.
     private func showIfDue() async {
-        guard mode == .automatic, !mustUpdate, shown == nil, let page = state.page, page != state.tried,
+        guard mode == .automatic, !mustUpdate, shown == nil, !KitCovers.shared.isCovered(besides: Self.sheetOwner),
+              let page = state.page, page != state.tried,
               page.isNewer(than: PromptMemory.shared.kept.whatsNewShown) else { return }
         // Before the wait, so scenes becoming active together show it once.
         state.tried = page
         // Still the page once StoreKit has answered: taool's answer may have changed it meanwhile.
         guard page.isNew(firstDownloaded: await PromptMemory.shared.firstDownloaded()), state.page == page else { return }
+        // A sheet of another's went up during the wait (an announcement's): tried again once it's down.
+        guard !KitCovers.shared.isCovered(besides: Self.sheetOwner) else {
+            state.tried = nil
+            return
+        }
         shown = presenting(page)
     }
 

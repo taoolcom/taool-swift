@@ -7,14 +7,17 @@ import Foundation
 /// How TaoolKit talks to taool: kit.taool.com, in a session of its own, with dates as "2026-10-15T08:00:00Z" both ways.
 package enum Kit {
     /// TaoolKit's own version, which a release's tag must be (`scripts/release.sh`).
-    package static let version = "1.3.0"
+    package static let version = "1.4.0"
 
     package static let baseURL = URL(string: "https://kit.taool.com")!
 
-    /// Keeps no cache or cookies: what TaoolKit keeps, it keeps itself, never in the app's own.
+    /// Keeps no cache or cookies: what TaoolKit keeps, it keeps itself, never in the app's own. An ephemeral session
+    /// still holds cookies in memory and sends them back until the app quits, so it's given nowhere to hold them.
     package static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
         return URLSession(configuration: configuration)
     }()
 
@@ -38,12 +41,6 @@ package enum Kit {
             return nil
         }
         return id
-    }
-
-    /// What taool takes as a code's name, an experiment's key, a goal's or a milestone's: letters, digits, ".", "_" and "-", up
-    /// to 64.
-    package static func isCodeName(_ name: String) -> Bool {
-        (1...64).contains(name.count) && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }
     }
 
     /// A user ID that's a UUID, with its dashes or without, as taool's server reads it too.

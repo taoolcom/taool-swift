@@ -64,8 +64,11 @@ final class ExperimentStore: @unchecked Sendable {
     }
 
     struct Saved: FileState {
-        var installId = UUID()
-        /// Apple's appTransactionID, once StoreKit has said.
+        /// The install's ID as versions before TaoolCore kept it (`InstallID`) made it: carried, never read here, so
+        /// `InstallID` adopts it whenever it first runs.
+        var installId: UUID?
+        /// Apple's appTransactionID as versions before TaoolCore kept it (`AppleAccount`) did: carried, never read here, so
+        /// `AppleAccount` adopts it whenever it first runs.
         var appTransactionId: String?
         /// A SHA-256 of the developer's user ID while one is signed in.
         var userHash: String?
@@ -87,11 +90,6 @@ final class ExperimentStore: @unchecked Sendable {
         var pendingTransactions: [PendingTransaction] = []
         /// The transactions queued so far, by the purchase (original transaction ID) they belong to.
         var queuedTransactions: [String: [UInt64]] = [:]
-
-        var person: Person {
-            if let userHash { return Person(id: userHash, isUser: true) }
-            return Person(id: appTransactionId ?? installId.uuidString.lowercased(), isUser: false)
-        }
     }
 
     /// What one report carries at most of each.
@@ -100,6 +98,10 @@ final class ExperimentStore: @unchecked Sendable {
     static let maxVariants = 10
 
     private let file: StateFile<Saved>
+    /// The install's ID, TaoolCore's (`InstallID`), which other products name a user by too.
+    private let installID: UUID
+    /// The Apple Account StoreKit last said, TaoolCore's, every product's.
+    private let appleAccount: AppleAccount
     private let changed: @Sendable () -> Void
     private let lock = NSLock()
     private let log = Logger(subsystem: "TaoolKit", category: "experiments")
@@ -108,7 +110,11 @@ final class ExperimentStore: @unchecked Sendable {
     private var forced: [String: String] = [:]
 
     /// `changed`: called when there's something new to report.
-    init(file: StateFile<Saved> = .inAppSupport("experiments.json"), changed: @escaping @Sendable () -> Void = {}) {
+    init(file: StateFile<Saved> = .inAppSupport("experiments.json"), installID: UUID = InstallID.current,
+         appleAccount: AppleAccount = .shared, changed: @escaping @Sendable () -> Void = {}) {
+        // Read before this store writes its file, which carries an older install's IDs for `InstallID` and `AppleAccount` to adopt.
+        self.installID = installID
+        self.appleAccount = appleAccount
         self.file = file
         self.changed = changed
         if let saved = file.read() {
@@ -121,21 +127,24 @@ final class ExperimentStore: @unchecked Sendable {
         }
     }
 
-    var person: Person { lock.withLock { saved.person } }
+    var person: Person { lock.withLock { currentPerson } }
 
+    /// Who the user is now (`PersonID`). Read with the lock held, as `saved` is.
+    private var currentPerson: Person {
+        Person(id: PersonID.of(userHash: saved.userHash, appTransactionID: appleAccount.id, installID: installID), isUser: saved.userHash != nil)
+    }
+
+    /// StoreKit said who the Apple Account is: every product's from now (`AppleAccount`). In the app `AppTransactionFacts.read()`
+    /// has said it already; said again here for the account a test gives the store.
     func setAppTransactionId(_ id: String) {
-        lock.withLock {
-            guard saved.appTransactionId != id else { return }
-            saved.appTransactionId = id
-            save()
-        }
+        appleAccount.heard(id)
     }
 
     /// The developer's own ID for the signed-in user, or nil for none (then the automatic
     /// one). Only its SHA-256 is kept and sent. Signing in reports soon, so the user's
     /// earlier activity is moved over and their variants come back.
     func setUser(_ userID: String?) {
-        let hashed = Kit.userID(userID).map(Hash.sha256)
+        let hashed = PersonID.hash(userID: userID)
         let signedIn = lock.withLock { () -> Bool in
             guard saved.userHash != hashed else { return false }
             saved.userHash = hashed
@@ -153,13 +162,13 @@ final class ExperimentStore: @unchecked Sendable {
             if let winner = saved.winners[experiment], variants.contains(winner) { return (winner, false) }
 
             let name = saved.assignments[experiment].flatMap { variants.contains($0) ? $0 : nil }
-                ?? Self.bucket(experiment: experiment, person: saved.person.id, variants: variants)
+                ?? Self.bucket(experiment: experiment, person: currentPerson.id, variants: variants)
             var dirty = saved.assignments[experiment] != name
             saved.assignments[experiment] = name
             // Checked once, when the first exposure would be queued: not on every read.
             var exposed = false
             if saved.exposedAt[experiment] == nil {
-                if Self.isCodeName(experiment), variants.count <= Self.maxVariants, variants.allSatisfy(Self.isVariantName) {
+                if CodeName.isValid(experiment), variants.count <= Self.maxVariants, variants.allSatisfy(Self.isVariantName) {
                     saved.exposedAt[experiment] = now
                     saved.pendingExposures.append(Exposure(experiment: experiment, variant: name, variants: variants, at: now))
                     exposed = true
@@ -212,9 +221,6 @@ final class ExperimentStore: @unchecked Sendable {
         }
     }
 
-    /// What taool accepts as an experiment's key or a goal's name.
-    static func isCodeName(_ name: String) -> Bool { Kit.isCodeName(name) }
-
     /// Up to 64 UTF-16 units, as taool counts them.
     static func isVariantName(_ name: String) -> Bool {
         (1...64).contains(name.utf16.count) && name == name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -254,7 +260,7 @@ final class ExperimentStore: @unchecked Sendable {
     /// experiment shows adds nothing. True when it's queued.
     @discardableResult
     func addGoal(_ name: String, now: Date = .now) -> Bool {
-        guard Self.isCodeName(name) else {
+        guard CodeName.isValid(name) else {
             Notice.once("Goal \(name) isn't counted: a goal's name needs letters, digits, \".\", \"_\" or \"-\" (up to 64).", log: log, level: .error)
             return false
         }
@@ -296,7 +302,7 @@ final class ExperimentStore: @unchecked Sendable {
 
     func nextBatch() -> Batch {
         lock.withLock {
-            let person = saved.person
+            let person = currentPerson
             // Moving off an automatic ID merges it into the new one; leaving a user's never does.
             let previous = saved.reportedAs.flatMap { $0.id != person.id && !$0.isUser ? $0.id : nil }
             return Batch(person: person, previousPersonId: previous,

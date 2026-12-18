@@ -203,8 +203,8 @@ actor ExperimentReporter {
 
     /// Where this build came from ("production", "sandbox" for TestFlight and development builds, or "xcode" for StoreKit
     /// testing) and Apple's ID for the user, from StoreKit, asked at each report until it has said. Without an answer
-    /// (offline, or not signed in to the App Store), a debug build reports as the install, in the sandbox, and a later
-    /// answer moves the install's activity onto the user; any other build's reports wait, since a TestFlight build
+    /// (offline, or not signed in to the App Store), a debug build reports as the Apple Account an earlier answer said
+    /// (`AppleAccount`), else the install, in the sandbox, and a later answer moves the install's activity onto the user; any other build's reports wait, since a TestFlight build
     /// guessed as the App Store's would count in live results.
     private func identify() async -> String? {
         if let environment { return environment }

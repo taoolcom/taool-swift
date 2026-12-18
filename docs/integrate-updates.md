@@ -159,7 +159,7 @@ TaoolKit identifies the app by `Bundle.main.bundleIdentifier`. Check the target'
 ## What the developer does next
 
 - **Minimum version:** in the taool app, TaoolKit → Update Prompts → the app. It needs taool Pro; without it, the update prompts show the banner only.
-- **Messages and language:** in the same place, the developer can lock the prompts to one language (for an app whose bundle doesn't say which language it's in, such as a Swedish-only app whose development language is still English) and, on taool Pro, write their own banner and update-required text.
+- **Messages and language:** in the same place, the developer can lock the prompts to one language (for an app whose bundle doesn't say which language it's in, such as a Swedish-only app whose development language is still English), which TaoolKit's other products' own text then speaks too and, on taool Pro, write their own banner and update-required text.
 - **What's New pages:** in the taool app, TaoolKit → What's New → the app → Upload a Page, then publish it there, or have it publish itself when its version is on the App Store. It needs taool Pro.
 - **Servers:** if the app has a backend that should refuse old clients, see [Your server](#your-server-optional) below.
 

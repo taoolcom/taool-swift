@@ -107,6 +107,19 @@ final class FakeFlags: FlagsCheckInListener {
     }
 }
 
+/// TaoolRatings' or TaoolAnnouncements' side, as a test sets it up: what it has waiting, and the reports that carried it.
+@MainActor
+final class FakeRider: CheckInRider {
+    var waiting: CheckInReport.Announcements?
+    var rode: [CheckInReport.Announcements?] = []
+
+    func ride(_ report: inout CheckInReport) { report.announcements = waiting }
+    func rode(_ report: CheckInReport) {
+        rode.append(report.announcements)
+        waiting = nil
+    }
+}
+
 @Suite struct ScheduleTests {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -550,6 +563,7 @@ final class FakeFlags: FlagsCheckInListener {
         await alone.checkIn(.launch)
         let analyticsOnly = try body(StubProtocol.requests.last)
         #expect(analyticsOnly["purchases"] == nil && analyticsOnly["appTransaction"] as? String == "app.jws.sig")
+        #expect(analyticsOnly["nonce"] == nil, "nothing to carry back without TaoolPurchases")
         #expect(analyticsOnly["device"] != nil, "standard facts by default")
 
         let (withPurchases, withFolder) = checkIns()
@@ -561,6 +575,24 @@ final class FakeFlags: FlagsCheckInListener {
         #expect(purchases.outcomes == [.answered(otherUser: nil, grants: nil)])
         try FileManager.default.removeItem(at: aloneFolder)
         try FileManager.default.removeItem(at: withFolder)
+    }
+
+    @Test @MainActor func signedGrantsGoOnWithTheNonceSentAndTheAppleAccountProven() async throws {
+        StubProtocol.respond = { _ in
+            (200, Data(#"{"analytics":"standard","syncInterval":86400,"grants":[{"productId":"pro"}],"signedGrants":"header.payload.signature"}"#.utf8))
+        }
+        let (checkIns, folder) = checkIns()
+        let purchases = FakePurchases()
+        checkIns.attach(purchases)
+        await checkIns.checkIn(.launch)
+        let nonce = try #require(try body(StubProtocol.requests.last)["nonce"] as? String)
+        #expect(nonce.count == 22, "16 random bytes, in base64url")
+        #expect(purchases.outcomes == [.answered(otherUser: nil, grants: [Grant(productId: "pro", expirationDate: nil)],
+                                                 signed: SignedGrants(statement: "header.payload.signature", nonce: nonce, account: "7001"))],
+                "what the statement must carry back, and whose it must be")
+        await checkIns.checkIn(.launch, at: .now)
+        #expect(try body(StubProtocol.requests.last)["nonce"] as? String != nonce, "a new one with each check-in")
+        try FileManager.default.removeItem(at: folder)
     }
 
     @Test @MainActor func anAnswerSayingNothingAboutPurchasesHandsBackWhatWent() async throws {
@@ -619,6 +651,27 @@ final class FakeFlags: FlagsCheckInListener {
         try FileManager.default.removeItem(at: folder)
     }
 
+    @Test @MainActor func ridersRideWithTheNextCheckIn_andKeepWhatAFailedOneCarried() async throws {
+        let (checkIns, folder) = checkIns()
+        let rider = FakeRider()
+        rider.waiting = .init(shown: ["k3j9x2m7"], tapped: nil)
+        checkIns.attach(rider: rider)
+        checkIns.attach(rider: rider)
+
+        // Offline: nothing told, so it waits for the next.
+        await checkIns.becameActive()
+        #expect(rider.rode.isEmpty && rider.waiting != nil)
+        let failed = try body(StubProtocol.requests.first)
+        #expect((failed["announcements"] as? [String: Any])?["shown"] as? [String] == ["k3j9x2m7"])
+
+        StubProtocol.respond = { _ in (200, Self.standardAnswer) }
+        await checkIns.checkIn(.launch, at: .now)
+        #expect(rider.rode == [.init(shown: ["k3j9x2m7"], tapped: nil)], "once, though it was attached twice")
+        let sent = try body(StubProtocol.requests.last)
+        #expect(sent["ratings"] == nil, "a part only with something in it")
+        try FileManager.default.removeItem(at: folder)
+    }
+
     @Test @MainActor func milestones_goAtOnce_besideTheAppTransaction_andOnce() async throws {
         StubProtocol.respond = { _ in (200, Self.standardAnswer) }
         // Checked in a minute ago, so nothing else is due.
@@ -655,6 +708,20 @@ final class FakeFlags: FlagsCheckInListener {
         #expect((try body(StubProtocol.requests.last)["milestones"] as? [Any])?.isEmpty == true,
                 "nothing proves whose they are, so the part goes empty, saying only that the app links TaoolMilestones")
         #expect(milestones.asked.isEmpty && milestones.hasPending)
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    @Test @MainActor func riders_waitWithoutAnAppTransaction() async throws {
+        StubProtocol.respond = { _ in (200, Self.standardAnswer) }
+        let folder = FileManager.default.temporaryDirectory.appending(path: "taoolkit-\(UUID())")
+        let checkIns = CheckIns(file: StateFile(url: folder.appending(path: "check-in.json")), client: client, appTransaction: { nil })
+        checkIns.start(.announcements, key: "taool_key", level: .automatic, bundleID: "com.example.app")
+        let rider = FakeRider()
+        rider.waiting = .init(shown: ["k3j9x2m7"], tapped: nil)
+        checkIns.attach(rider: rider)
+        await checkIns.checkIn(.launch, at: .now)
+        #expect(try body(StubProtocol.requests.last)["announcements"] == nil, "taool counts them only on a device it proves")
+        #expect(rider.rode.isEmpty && rider.waiting != nil, "so they wait for a check-in that does")
         try? FileManager.default.removeItem(at: folder)
     }
 }

@@ -7,7 +7,9 @@ The Swift package for [taool](https://taool.com). One package, one product per f
 - **TaoolAnalytics**, your users: each Apple Account that opens your app checks in now and then, so taool counts your users (weekly and monthly, daily with expanded analytics) and the versions they're on, with no sign-in, Subscriptions or server needed.
 - **TaoolFlags**, feature flags: features you turn on from the taool app with no app update, for a few users while you test, in TestFlight, then for everyone, at once or a step at a time. It includes TaoolAnalytics.
 - **TaoolMilestones**, milestones: the moments your users reach (finished onboarding, made a first project), the first time each, so the taool app shows who reached what and where the rest stopped. It includes TaoolAnalytics.
-- **TaoolPurchases**, in-app purchases: who has access to what (subscriptions, lifetime unlocks and other non-consumables), StoreKit's answer the moment your app starts, kept right by taool (grants you give, a subscription that moved to another of your users), with your own StoreKit code doing the buying. It includes TaoolAnalytics.
+- **TaoolRatings**, rating prompts: asks for an App Store rating at the moments your app names as good, with the App Store's prompt or a banner, to the users you pick, by rules you set in the taool app with no app update, never after an error; and a Write a Review row for your Settings. It includes TaoolAnalytics.
+- **TaoolAnnouncements**, announcements (in-app messages): a banner or a sheet you write in the taool app and send with no app update, from a day and until one, to everyone or to the users your rules pick. It includes TaoolAnalytics.
+- **TaoolPurchases**, in-app purchases: who has access to what (subscriptions, lifetime unlocks and other non-consumables), StoreKit's answer the moment your app starts, kept right by taool (grants you give, a subscription that moved to another of your users), checked by access group so new products need no app update, with your own StoreKit code doing the buying. It includes TaoolAnalytics.
 
 ## Install
 
@@ -24,9 +26,11 @@ Or in `Package.swift`:
 .product(name: "TaoolPurchases", package: "taool-swift")   // includes TaoolAnalytics
 .product(name: "TaoolFlags", package: "taool-swift")       // includes TaoolAnalytics
 .product(name: "TaoolMilestones", package: "taool-swift")  // includes TaoolAnalytics
+.product(name: "TaoolRatings", package: "taool-swift")     // includes TaoolAnalytics
+.product(name: "TaoolAnnouncements", package: "taool-swift")    // includes TaoolAnalytics
 ```
 
-The package supports iOS 17, iPadOS 17, watchOS 10, tvOS 17, macOS 14 and visionOS 1 or later (TaoolUpdates iOS, iPadOS and macOS alone), and has no dependencies. On tvOS, TaoolKit keeps what it knows in Caches, which the system may empty when the Apple TV runs low on space: it then starts as on a fresh install, checking in at the next launch, flags off until that launch's fetch, and each user's experiment variant the same, since it comes from who they are.
+The package supports iOS 17, iPadOS 17, watchOS 10, tvOS 17, macOS 14 and visionOS 1 or later (TaoolUpdates iOS, iPadOS and macOS alone, TaoolRatings those and visionOS), and has no dependencies. On tvOS, TaoolKit keeps what it knows in Caches, which the system may empty when the Apple TV runs low on space: it then starts as on a fresh install, checking in at the next launch, flags off until that launch's fetch, and each user's experiment variant the same, since it comes from who they are.
 
 Every product uses the same key, from the taool app's TaoolKit page. It identifies your account. It's not a secret, so it's fine to ship inside your app.
 
@@ -110,7 +114,7 @@ ContentView()
 
 Asset catalog colors with a dark appearance follow the appearance, the label's too. It covers What's New's Update button as well.
 
-The text is TaoolKit's own, in 37 of the App Store's languages, and follows the language the app runs in, not the device's: an app only in English shows it in English on a Swedish iPhone. In the taool app you can lock it to one language, for an app whose bundle doesn't say which it's in, and on taool Pro write your own message for the banner and the update-required screen, for every version or one, in as many languages as you like. Messages and language arrive with the update check, so changing them needs no app update.
+The text is TaoolKit's own, in 37 of the App Store's languages, and follows the language the app runs in, not the device's: an app only in English shows it in English on a Swedish iPhone. In the taool app you can lock it to one language, for an app whose bundle doesn't say which it's in, which TaoolKit's other text speaks too once it has heard it (the rating banner, a message's close button), and on taool Pro write your own message for the banner and the update-required screen, for every version or one, in as many languages as you like. Messages and language arrive with the update check, so changing them needs no app update.
 
 To build your own UI instead, ask for the status:
 
@@ -345,7 +349,7 @@ struct MyApp: App {
 }
 ```
 
-taool then counts your app's users, weekly and monthly (daily with expanded analytics), new ones by the day they first downloaded the app, and the versions they're on, in the taool app's Earn tab and your app's page. An app with TaoolPurchases or TaoolFlags doesn't need it: `.taoolPurchases` and `.taoolFlags` check in already.
+taool then counts your app's users, weekly and monthly (daily with expanded analytics), new ones by the day they first downloaded the app, and the versions they're on, in the taool app's Earn tab and your app's page. An app with TaoolPurchases, TaoolFlags, TaoolRatings or TaoolAnnouncements doesn't need it: their modifiers check in already.
 
 If your app has accounts, pass who's signed in as `userID`, and `nil` while no one is, so the taool app lists a user's Apple Accounts together and finds them by your ID. With TaoolKit's other modifiers, pass the same:
 
@@ -358,7 +362,7 @@ For a support or debug screen, `await TaoolAnalytics.appTransactionID()` is Stor
 ### How it works
 
 - **Who a user is:** an Apple Account, by StoreKit's AppTransaction. One person on several devices, or after a reinstall, is one user. No sign-in needed; with your `userID`, the taool app groups a user's Apple Accounts under it.
-- **One check-in for the whole app.** However many of TaoolKit's products the app links, and however many scenes and modifiers it has, it checks in once: TaoolPurchases, TaoolFlags and TaoolMilestones go through the same check-in and add their part to it.
+- **One check-in for the whole app.** However many of TaoolKit's products the app links, and however many scenes and modifiers it has, it checks in once: TaoolPurchases, TaoolFlags, TaoolMilestones, TaoolRatings and TaoolAnnouncements go through the same check-in and add their part to it.
 - **Not on every open.** It checks in at a cold launch, then as the app becomes active or goes to the background when one is due: every 6 hours. So a long session checks in as it starts and, past the interval, as it ends, and nothing is sent while the app sits in the background. A check-in that fails waits on the device and tries again. Everything goes to `kit.taool.com`.
 - **Analytics.** Standard: your app's version and build, TaoolKit's version, the platform, the App Store country (from StoreKit, never the IP), the language your app runs in, the language the user chose in Settings (which your app may not have) and the device's region. Expanded: also when the app was last opened and how often, and the days it was opened on (counted on the device, sent with the next check-in), the OS version, and the kind of device and its model ("iPhone17,1"). `analytics: .automatic` (the default, **recommended**) lets you switch between the two in the taool app (TaoolKit → Analytics → the app), with no app update: standard until you turn Expanded Analytics on, a taool Pro feature. Without Pro, taool keeps only the standard facts, whatever the level. Any other level is a code override the taool app can't change: `.standard` stays standard even with Expanded Analytics on, `.expanded` sends expanded even with it off, and `.minimal`, which only code can set, sends nothing about the device, only which Apple Account this is and the user ID you pass, and with TaoolPurchases the signed purchases access needs; `.off` sends nothing at all, so taool can't count your users or bring TaoolFlags' picks, and with TaoolPurchases, whose access needs the check-in, it's `.minimal`. With more than one of `.taoolAnalytics`, `.taoolPurchases` and `.taoolFlags`, the most private level any of them asks for holds. Never IDFA, IDFV, an install ID, the IP or the device's name, so two devices of the same model on one Apple Account read as one.
 - **What's sent:** the key, the bundle ID, StoreKit's signed AppTransaction (which Apple Account this is, and when it first downloaded the app from the App Store), the `userID` you pass, the level your code sets (so the taool app shows it beside the switch), and the analytics above. Once, after the App Store build is installed over a TestFlight build on the same device (or the other way), the previous build's signed AppTransaction too, so the taool app shows the two as one user. It's kept in TaoolKit's own file in Application Support (Caches on tvOS, which the system may empty), never your defaults, and lost if the app is deleted. The privacy manifest declares what standard analytics need: a user ID and purchase history (the AppTransaction is the app's own purchase record), for analytics, not linked to the user and never for tracking, and your App Store privacy answers include the same, as linked to the user only if you pass TaoolKit your own `userID`. **Expanded analytics are off for most apps, so they're not in TaoolKit's manifest:** before you turn them on, in the taool app or in code, add product interaction and other diagnostic data (analytics, not for tracking, linked as above; the device's model is diagnostic data too) to your app's own `PrivacyInfo.xcprivacy` and App Store privacy answers.
@@ -407,21 +411,28 @@ struct MyApp: App {
 }
 ```
 
-Anywhere below it:
+Your access groups, as the taool app's Copy Swift writes them (TaoolKit → Access → the app):
+
+```swift
+extension TaoolAccess {
+    /// App Store Connect: "Pro" (21482736), with Pro Lifetime.
+    static let pro = TaoolAccess("pro", subscriptionGroups: ["21482736"], products: ["com.example.pro.lifetime"])
+}
+```
+
+Anywhere below the modifier:
 
 ```swift
 @Environment(TaoolPurchases.self) private var purchases
 
-// An app that sells one thing:
-if purchases.hasAccess { ProFeatures() } else { Paywall() }
+// An access group, never product IDs: any subscription in its group, its lifetime purchases, a grant of either.
+if purchases.has(.pro) { ProFeatures() } else { Paywall() }
+purchases.has(.pro, .proPlus)              // any of several
+purchases.has("com.example.guide.paris")   // an item no access group has, by its product ID
 if !purchases.isLoaded { … }   // StoreKit hasn't answered yet this launch: the last copy shows meanwhile
 
-// One that sells several: subscriptions, a lifetime unlock, items such as city guides.
-purchases.has("com.example.pro.monthly", "com.example.pro.yearly", "com.example.pro.lifetime")
-purchases.has("com.example.guide.paris")
-
 // The details, named as StoreKit names them: when it ends (nil: for good), whether it renews, its offer.
-if let pro = purchases.currentEntitlement(for: "com.example.pro.monthly", "com.example.pro.yearly"), pro.isTrial, let end = pro.expirationDate {
+if let pro = purchases.currentEntitlement(for: .pro), pro.isTrial, let end = pro.expirationDate {
     Text("Your trial ends \(end, format: .dateTime.weekday(.wide))")
 }
 purchases.currentEntitlements   // everything that gives access, the longest-lasting first
@@ -447,6 +458,7 @@ Outside SwiftUI, `TaoolPurchases.shared` is the same object.
 
 ### How it works
 
+- **Access groups, never product IDs.** An access group is one of Apple's subscription groups (all of it, or from a level up), the lifetime purchases you add to it in the taool app, and the access groups that unlock it too (Pro+ unlocking Pro), under a key taool keeps (`pro`), never following a rename in App Store Connect. A whole subscription group is matched by its ID, so a new product in it (a price test, another period) unlocks it at once, and a lifetime purchase you add reaches devices from the app's next launch, both with no app update; a key you rename keeps working for builds already out. They come in one file for every device of the app, asked for at each launch, then at most hourly, never waited for, and kept on the device; until it has heard, and for a key taool doesn't have, each constant's own subscription groups and products unlock it.
 - **StoreKit first.** `currentEntitlements` are StoreKit's own, read as the app becomes active and whenever StoreKit reports a change, and kept on the device so it's right the moment the app starts. taool's answer adjusts it: grants you give add, and with your users signed in, a subscription another of them restored is taken away. If taool can't be reached, or never was, StoreKit's answer stands.
 - **Never in the purchase path.** TaoolKit never calls `purchase`, never finishes a transaction (your code does, as it does now), and never blocks. StoreKit hands a purchase your code makes only to your code, so call `record(_:)` after each one: access has it at once (without it, a lifetime unlock or an item would wait until the app next comes to the foreground), and taool hears of it right after. Code that needs taool to have the purchase first, because your server reads access from taool, can wait: `await purchases.record(result).value`. StoreKit's own views below the modifier get the user's App Account Token without any code, and tell TaoolKit of their purchases themselves, unless your `onInAppPurchaseCompletion` takes them: call `record` there.
 - **Your users.** Pass who's signed in as `userID`, any string up to 128 characters, on every render; an app without accounts leaves it out. A UUID also becomes Apple's App Account Token, so Apple's own transactions name them. A purchase or Restore Purchases moves a subscription to the user doing it; nothing else does (launching the app signed in as another user never moves it). With TaoolFlags or `.taoolAnalytics` too, they share one signed-in user: pass the same `userID` to each, or to one, which then counts for all. A `nil` in the first 3 seconds after the first modifier, while your session may still be loading at launch, doesn't sign anyone out; after that, `nil` means no one is signed in.
@@ -454,15 +466,86 @@ Outside SwiftUI, `TaoolPurchases.shared` is the same object.
 - **`restore()` or `refresh()`.** `restore()` is your Restore Purchases button: it runs `AppStore.sync()`, which can ask the user to sign in to their Apple Account, reads StoreKit, and tells taool, which with your users signed in moves a subscription to the one restoring. `refresh()` reads StoreKit and asks taool, never the App Store, so it never asks anyone to sign in and moves nothing: for a Check Access button, or a user you just gave access to.
 - **Before Subscriptions is set up** for the app, the check-in still counts your users, and access is StoreKit's alone: taool takes the purchases once the app is connected, from Apple's own history.
 - **Analytics** are TaoolAnalytics', with the same levels: `.taoolPurchases(…, analytics:)` sets them as `.taoolAnalytics` would (see Users above).
-- **What's sent:** TaoolAnalytics' check-in, and in it your user ID and StoreKit's signed transactions and renewal info. The privacy manifest declares what access needs: purchase history (app functionality and analytics) and a user ID (app functionality), not linked to the user and never for tracking, on top of TaoolAnalytics', and your App Store privacy answers include the same, as linked to the user if you pass your own `userID`.
+- **What's sent:** the key and the bundle ID to read the access groups, and TaoolAnalytics' check-in, and in it your user ID and StoreKit's signed transactions and renewal info. The privacy manifest declares what access needs: purchase history (app functionality and analytics) and a user ID (app functionality), not linked to the user and never for tracking, on top of TaoolAnalytics', and your App Store privacy answers include the same, as linked to the user if you pass your own `userID`.
 
 ### Your server
 
 With a server of your own, taool POSTs each purchase event to it (authenticated, already decoded, sent again until it answers), and with a secret server key it asks who has access, by your user ID or by the AppTransaction your app sends it, and gives or ends access. Set both up under Earn → Subscriptions → the app → Your Server; [docs/integrate-purchases.md](docs/integrate-purchases.md#your-server-optional) has the events and the API.
 
+## Rating prompts (TaoolRatings)
+
+`iOS` `iPadOS` `macOS` `visionOS`
+
+Put the modifier on the root view of each scene, once, and record the moments that went well:
+
+```swift
+import TaoolRatings
+
+WindowGroup {
+    ContentView()
+        .taoolRatings(key: "taool_public_…")
+}
+
+TaoolRatings.record("workout-finished")   // a good moment: asks, when the rules allow it
+TaoolRatings.recordError()                // something went wrong: no ask for a day
+
+ReviewLink()                              // in your Settings, "Rate on the App Store": the App Store's page for rating it
+```
+
+In the taool app you turn it on, pick how it asks (the App Store's prompt, or a banner whose Rate opens the App Store's page for writing a review), which moments ask (every moment until you do), who's asked (subscribers, users who reached a milestone, a country: taool Pro), and how many days after install, how many sessions in and how many versions apart, with no app update, and see the asks, the banner's answers and the Settings row's taps beside the ratings that came in. The rules are the taool app's alone, so nothing asks until you've turned it on there and the device has heard.
+
+The banner shows at the top of the screen, or with `.taoolRatings(key:banner: .inline)` only where you put `TaoolRatings.Banner()`, in TaoolKit's look or your own (`TaoolRatings.Banner { ask in … }`). App Review's guideline 5.6.1 asks apps to request reviews with the App Store's prompt, so the banner is your call; `ReviewLink`, which users tap by choice, asks nothing.
+
+### How it works
+
+- **Never pushy:** never in the first day after install or before a second session, after an error the app reports (for the rest of the session and a day), twice in one version, more than three times in 365 days (Apple's limit for its prompt, which the banner keeps too), while a newer version is out (with TaoolUpdates), in a version whose ratings are dropping, once the banner was answered on any of the user's devices, or over TaoolKit's update screen, What's New page, a message's sheet or another of its banners. Apple then decides whether its prompt shows; TestFlight never shows it, and a debug build always does, the days and sessions skipped (`TaoolRatings.reset()` asks again).
+- **The rules** come in one file for every device of the app, asked for at each launch, then at most hourly, and kept on the device; offline, the last rules it heard hold. An audience is worked out on the device, as flags' rules are.
+- **What's sent:** the key and the bundle ID to read the rules, and with TaoolAnalytics' check-in, each ask (its moment and when), the moments' names, so the taool app lists them, the banner's answer, kept with the Apple Account so its other devices never ask, and `ReviewLink`'s taps. The package's privacy manifest declares product interaction, for analytics and app functionality, not linked to the user and not used for tracking, alongside TaoolAnalytics' own.
+- **Never behind a question of your own**, never anything offered for a rating, and an audience goes by what users did, never by how they say they feel: Apple's guidelines forbid all three.
+
+## Announcements (TaoolAnnouncements)
+
+`iOS` `iPadOS` `watchOS` `tvOS` `macOS` `visionOS`
+
+Put the modifier on the root view of each scene, once:
+
+```swift
+import TaoolAnnouncements
+
+WindowGroup {
+    ContentView()
+        .taoolAnnouncements(key: "taool_public_…", mode: onboarding.isShowing ? .held : .automatic)
+}
+```
+
+Write an announcement in the taool app (TaoolKit → Announcements → your app): a banner over the top of the screen, a sheet or your own design, its title and body, and a button that opens a link or closes it. Start it now or from a day, end it on a day or by hand, and send it to everyone, or to the users your rules pick (taool Pro): app version, OS version, device, App Store country, language, when they first downloaded the app, or whether they've bought something, as feature flags' rules do.
+
+An announcement's button is in your app's accent color, its label black or white, whichever reads, as the update prompts' is; `.taoolTint` after the modifier sets other colors for both.
+
+In your own design: pick Custom as an announcement's style in the taool app, pass `mode: .custom` to the modifier, and put `TaoolAnnouncements.Custom { announcement in … }` where it should show, calling `announcement.tap()` from its button and `announcement.dismiss()` to close it. A banner or a sheet stays TaoolKit's, and a Custom announcement shows as the banner in a version without `mode: .custom`; the taool app says which version has it. `TaoolAnnouncements.current` is the announcement showing or due, for your own logic.
+
+### How it works
+
+- **Once, and one a launch:** each announcement shows once on a device, one a launch at most, the first you started that's between its dates and whose rules hold; never over TaoolKit's update screen or What's New page, or while `mode` is `.held` (your onboarding, a paywall).
+- **The announcements** come in one file for every device of the app, asked for at each launch, then at most hourly. Until this launch has heard from taool, no announcement shows; offline, the last file it heard is shown from for a day.
+- **On the device:** rules are worked out where the app runs, so nothing about the user is sent for them.
+- **What's sent:** the key and the bundle ID to read the announcements, and with TaoolAnalytics' check-in, which were shown and tapped, so the taool app counts them, and with `mode: .custom`, that this version has your own design. The package's privacy manifest declares product interaction, for analytics, not linked to the user and not used for tracking, alongside TaoolAnalytics' own.
+
+
 ## Coding agents
 
-Each product has a guide written for coding agents such as Claude Code, with its server part where it has one: [docs/integrate-updates.md](docs/integrate-updates.md), [docs/integrate-experiments.md](docs/integrate-experiments.md), [docs/integrate-analytics.md](docs/integrate-analytics.md), [docs/integrate-flags.md](docs/integrate-flags.md) and [docs/integrate-purchases.md](docs/integrate-purchases.md). Point your agent at one and give it your key. The taool app's "Copy Prompt" buttons do this for you, with your key and bundle ID filled in.
+Each product has a guide written for coding agents such as Claude Code, with its server part where it has one:
+
+- [docs/integrate-updates.md](docs/integrate-updates.md)
+- [docs/integrate-experiments.md](docs/integrate-experiments.md)
+- [docs/integrate-analytics.md](docs/integrate-analytics.md)
+- [docs/integrate-flags.md](docs/integrate-flags.md)
+- [docs/integrate-milestones.md](docs/integrate-milestones.md)
+- [docs/integrate-purchases.md](docs/integrate-purchases.md)
+- [docs/integrate-ratings.md](docs/integrate-ratings.md)
+- [docs/integrate-announcements.md](docs/integrate-announcements.md)
+
+Point your agent at one and give it your key. The taool app's "Copy Prompt" buttons do this for you, with your key and bundle ID filled in.
 
 ## License
 

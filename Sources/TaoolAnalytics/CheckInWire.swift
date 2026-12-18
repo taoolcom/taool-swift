@@ -36,8 +36,9 @@ package enum CheckInReason: String, Codable, Sendable, Comparable {
 }
 
 /// One check-in: which Apple Account this is (StoreKit's signed AppTransaction), who's signed in, what the device says
-/// about itself at the app's analytics level, and TaoolPurchases', TaoolFlags' and TaoolMilestones' parts: what StoreKit
-/// signed that taool hasn't seen, and the milestones it doesn't have.
+/// about itself at the app's analytics level, and TaoolPurchases', TaoolFlags' and TaoolMilestones' parts (what StoreKit
+/// signed that taool hasn't seen, and the milestones it doesn't have), with TaoolRatings' and TaoolAnnouncements' counts riding
+/// along.
 package struct CheckInReport: Encodable, Sendable, Equatable {
     /// TaoolPurchases' part, sent whenever it's in the app, even with nothing in it.
     package struct Purchases: Encodable, Sendable, Equatable {
@@ -65,6 +66,56 @@ package struct CheckInReport: Encodable, Sendable, Equatable {
         }
     }
 
+    /// TaoolRatings' part: the rating prompts asked (Apple's, or the banner shown) since the last check-in taool answered,
+    /// the moments the app recorded that this device hasn't told taool of, so the taool app lists them for its rules, the
+    /// banner's answers and the taps on `ReviewLink`; empty while the rules ask with the banner, so taool answers whether
+    /// this Apple Account answered it on another device, or about milestones.
+    package struct Ratings: Codable, Sendable, Equatable {
+        package var asks: [Ask]?
+        package var moments: [String]?
+        package var answers: [Answer]?
+        package var links: [Date]?
+
+        package init(asks: [Ask]? = nil, moments: [String]? = nil, answers: [Answer]? = nil, links: [Date]? = nil) {
+            (self.asks, self.moments, self.answers, self.links) = (asks, moments, answers, links)
+        }
+
+        /// The banner answered: rated (its Rate button, the App Store's review page opened) or closed, at a moment, and
+        /// when, by the device's clock.
+        package struct Answer: Codable, Sendable, Equatable {
+            package let moment: String
+            package let answer: String
+            package let at: Date
+
+            package init(moment: String, answer: String, at: Date) {
+                (self.moment, self.answer, self.at) = (moment, answer, at)
+            }
+        }
+
+        /// A rating prompt asked: the moment it came at, and when, by the device's clock.
+        package struct Ask: Codable, Sendable, Equatable {
+            package let moment: String
+            package let at: Date
+
+            package init(moment: String, at: Date) {
+                (self.moment, self.at) = (moment, at)
+            }
+        }
+    }
+
+    /// TaoolAnnouncements' part, only with something in it: the announcements shown and tapped since the last check-in taool
+    /// answered, by their IDs, and `custom`, true once from each version of an app that draws the Custom style itself
+    /// (`TaoolAnnouncements.Custom`), so the taool app says which version has it.
+    package struct Announcements: Codable, Sendable, Equatable {
+        package var shown: [String]?
+        package var tapped: [String]?
+        package var custom: Bool?
+
+        package init(shown: [String]?, tapped: [String]?, custom: Bool? = nil) {
+            (self.shown, self.tapped, self.custom) = (shown, tapped, custom)
+        }
+    }
+
     let reason: CheckInReason
     // Minimal: every check-in. Which Apple Account this is, as StoreKit signed it; nothing about the device.
     let appTransaction: String?
@@ -76,6 +127,9 @@ package struct CheckInReport: Encodable, Sendable, Equatable {
     let device: DeviceFacts?
     // With TaoolPurchases, at every level: what access needs.
     let purchases: Purchases?
+    /// With TaoolPurchases, a random value (`KitSignature.nonce`) the answer's signed grants carry back, so an answer kept
+    /// from an earlier check-in is never taken for this one's.
+    var nonce: String? = nil
     /// True for a check-in sent as the app goes to the background; else left out.
     var flush: Bool? = nil
     // With TaoolFlags.
@@ -86,6 +140,10 @@ package struct CheckInReport: Encodable, Sendable, Equatable {
     /// With TaoolMilestones, the milestones this Apple Account reached that taool doesn't have, only beside the AppTransaction that
     /// proves which Apple Account it is.
     var milestones: [Milestone]? = nil
+    // With TaoolRatings or TaoolAnnouncements, only while they have something to tell (`CheckInRider`), TaoolAnnouncements' also
+    // while an announcement's audience asks about milestones, so taool answers them.
+    package var ratings: Ratings? = nil
+    package var announcements: Announcements? = nil
 }
 
 /// What taool answered. An empty list means none, and the device drops what it had; a list left out means taool didn't
@@ -100,15 +158,23 @@ struct CheckInAnswer: Decodable, Sendable, Equatable {
     let launchInterval: Int?
     /// TaoolPurchases: this Apple Account's subscriptions that are another of the app's users'.
     let otherUser: [String]?
-    /// TaoolPurchases: this Apple Account's grants.
+    /// TaoolPurchases: this Apple Account's grants as a plain list, which only ever takes access away (an empty one says it
+    /// has none now); what gives access is `signedGrants`.
     let grants: [Grant]?
+    /// TaoolPurchases: this Apple Account's grants as taool's signed statement (`KitSignature`), carrying back the report's
+    /// nonce; left out when it has none.
+    var signedGrants: String? = nil
     /// TaoolFlags: the values the developer picked for this Apple Account, once it's proven.
     var flags: [FlagOverride]? = nil
     /// TaoolFlags: the values picked for the user ID sent, proven or not.
     var userFlags: [FlagOverride]? = nil
-    /// TaoolFlags: every milestone this Apple Account reached, on any of its devices; only while the app's flags' rules ask
-    /// about any and the check-in proved whose it is.
+    /// TaoolFlags, TaoolAnnouncements and TaoolRatings: every milestone this Apple Account reached, on any of its devices; only
+    /// while the app's flags' rules, its announcements' or its rating prompts' audiences ask about any and the check-in proved
+    /// whose it is.
     var milestones: [String]? = nil
+    /// TaoolRatings: this Apple Account answered the rating banner, on any of its devices; only for a check-in with
+    /// TaoolRatings' part that proved whose it is.
+    var ratingAnswered: Bool? = nil
 }
 
 /// The milestones an Apple Account (`account`, its appTransactionID) reached on any of its devices, lowercased, as a check-in's
@@ -163,6 +229,18 @@ package enum JSONValue: Codable, Sendable, Hashable {
         case .object(let value): try container.encode(value)
         case .null: try container.encodeNil()
         }
+    }
+}
+
+/// taool's signed grants as a check-in's answer carried them, with what they must match: the nonce the check-in sent, and
+/// the Apple Account its AppTransaction proved (its appTransactionID, as StoreKit gave it on this device).
+package struct SignedGrants: Sendable, Equatable {
+    package let statement: String
+    package let nonce: String
+    package let account: String
+
+    package init(statement: String, nonce: String, account: String) {
+        (self.statement, self.nonce, self.account) = (statement, nonce, account)
     }
 }
 

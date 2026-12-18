@@ -7,9 +7,58 @@ import TaoolCore
 import Testing
 @testable import TaoolExperiments
 
-/// A store as a fresh install has it, keeping its state at `url`.
+/// A store as a fresh install has it, keeping its state at `url` and its install's ID and Apple Account beside it, as TaoolCore
+/// does.
 func store(keptAt url: URL = FileManager.default.temporaryDirectory.appending(path: "taoolkit-\(UUID())/experiments.json")) -> ExperimentStore {
-    ExperimentStore(file: StateFile(url: url))
+    let folder = url.deletingLastPathComponent()
+    let installID = InstallID.load(file: StateFile(url: folder.appending(path: "install.json")), older: StateFile(url: url))
+    let appleAccount = AppleAccount(file: StateFile(url: folder.appending(path: "apple-account.json")), older: StateFile(url: url))
+    return ExperimentStore(file: StateFile(url: url), installID: installID, appleAccount: appleAccount)
+}
+
+/// The install's ID, TaoolCore's, which TaoolExperiments and other products name a user by until StoreKit says who they
+/// are: whichever product came first, and an install from before TaoolCore kept it.
+struct InstallIDTests {
+    private let folder = FileManager.default.temporaryDirectory.appending(path: "taoolkit-\(UUID())")
+    private var experimentsFile: URL { folder.appending(path: "experiments.json") }
+    private var install: StateFile<InstallID.Kept> { StateFile(url: folder.appending(path: "install.json")) }
+    private var older: StateFile<InstallID.Kept> { StateFile(url: experimentsFile) }
+    private var account: StateFile<AppleAccount.Kept> { StateFile(url: folder.appending(path: "apple-account.json")) }
+
+    @Test func experimentsFirst_anOlderInstallKeepsItsID_forEveryProduct() throws {
+        // A version from before TaoolCore kept the ID: TaoolExperiments made it, in experiments.json.
+        let made = UUID()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(#"{"installId":"\#(made.uuidString)","assignments":{"paywall":"freeTrial"}}"#.utf8).write(to: experimentsFile)
+
+        let experiments = store(keptAt: experimentsFile)
+        #expect(experiments.person.id == made.uuidString.lowercased(), "no one's variant moves")
+        #expect(experiments.variant(experiment: "paywall", variants: ["control", "freeTrial"]) == "freeTrial")
+        // Another product, added in this version, reads the same one.
+        #expect(InstallID.load(file: install, older: older) == made)
+        try FileManager.default.removeItem(at: experimentsFile)
+        #expect(InstallID.load(file: install, older: older) == made, "TaoolCore keeps it from now")
+    }
+
+    @Test func anOlderInstallsAppleAccount_isEveryProductsFromLaunch() throws {
+        // A version from before TaoolCore kept it: TaoolExperiments heard it from StoreKit, in experiments.json.
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(#"{"appTransactionId":"705000000000001","assignments":{}}"#.utf8).write(to: experimentsFile)
+        #expect(AppleAccount(file: account, older: StateFile(url: experimentsFile)).id == "705000000000001")
+        try FileManager.default.removeItem(at: experimentsFile)
+        let relaunched = AppleAccount(file: account, older: StateFile(url: experimentsFile))
+        #expect(relaunched.id == "705000000000001", "TaoolCore keeps it from now")
+        relaunched.heard("705000000000002")
+        #expect(AppleAccount(file: account).id == "705000000000002", "another Apple Account's replaces it")
+    }
+
+    @Test func anotherProductFirst_thenExperimentsAdoptsIt() {
+        // An app with another product alone makes the ID; TaoolExperiments, in a later version, names the user by it.
+        let made = InstallID.load(file: install, older: older)
+        let experiments = store(keptAt: experimentsFile)
+        #expect(experiments.person.id == made.uuidString.lowercased())
+        #expect(InstallID.load(file: install, older: older) == made, "the store's own file doesn't change it")
+    }
 }
 
 struct ExperimentStoreTests {

@@ -15,14 +15,22 @@ import TaoolCore
 /// subscriptions, whose length is the app's own to decide. Your own StoreKit code buys; TaoolKit only
 /// watches, so nothing waits on taool.
 ///
+/// Check what's unlocked by access group (`TaoolAccess`), never by product ID: a group is Apple's
+/// subscription group with the lifetime purchases you add to it in the taool app, so a new product (a
+/// price test, another period, a lifetime unlock) unlocks it with no app update.
+///
 /// ```swift
 /// ContentView()
 ///     .taoolPurchases(key: "taool_public_…", userID: session.user?.id.uuidString)   // each scene's root view
 ///
+/// extension TaoolAccess {                                          // from the taool app's Copy Swift
+///     static let pro = TaoolAccess("pro", subscriptionGroups: ["21482736"], products: ["com.example.pro.lifetime"])
+/// }
+///
 /// @Environment(TaoolPurchases.self) private var purchases
-/// if purchases.hasAccess { … }                                     // anything: an app that sells one thing
-/// if purchases.has("guide.paris") { … }                            // one product, or any of several
-/// purchases.currentEntitlement(for: "pro.yearly")?.expirationDate  // its details, named as StoreKit names them
+/// if purchases.has(.pro) { … }                                     // an access group, or any of several
+/// purchases.currentEntitlement(for: .pro)?.expirationDate          // its details, named as StoreKit names them
+/// if purchases.has("guide.paris") { … }                            // an item, by its product ID
 ///
 /// let result = try await product.purchase(options: purchases.purchaseOptions)
 /// purchases.record(result)                               // every purchase your code makes: access has it at once
@@ -31,7 +39,8 @@ import TaoolCore
 /// ```
 ///
 /// TaoolKit never calls `purchase`, never finishes a transaction (your code does, as it does now), and
-/// never blocks: when taool can't be reached, StoreKit's answer stands. Where StoreKit 2 has a name for
+/// never blocks: when taool can't be reached, StoreKit's answer stands, each access group unlocked as
+/// taool last said or by its constant's own fallback. Where StoreKit 2 has a name for
 /// something, TaoolKit uses it. It checks in through TaoolAnalytics' one check-in, adding its part, so
 /// the app's users are counted too, with no `.taoolAnalytics` needed.
 @MainActor
@@ -45,12 +54,20 @@ public final class TaoolPurchases {
     /// the device until StoreKit answers, a moment later.
     public private(set) var currentEntitlements: [Entitlement] = []
 
-    /// Something gives access: a subscription, a purchase or a grant. For an app that sells one thing;
-    /// one that sells several asks about each with `has(_:)`.
-    public var hasAccess: Bool { !currentEntitlements.isEmpty }
+    /// One of these access groups is unlocked: by a subscription in its subscription group, or a purchase
+    /// or grant of one of its products, as taool last said, else as the constant says (`TaoolAccess`).
+    public func has(_ access: TaoolAccess...) -> Bool {
+        currentEntitlements.contains { entitlement in access.contains { unlocks($0, entitlement) } }
+    }
+
+    /// The longest-lasting entitlement that unlocks one of these access groups, for its details (when it
+    /// ends, whether it renews, a trial); nil when none is unlocked.
+    public func currentEntitlement(for access: TaoolAccess...) -> Entitlement? {
+        currentEntitlements.first { entitlement in access.contains { unlocks($0, entitlement) } }
+    }
 
     /// One of these products gives access: a subscription to it, a purchase of it (lifetime, or an item
-    /// such as a city guide), or a grant of it.
+    /// such as a city guide), or a grant of it. For what an access group unlocks, `has(_:)` with the group.
     public func has(_ productIDs: String...) -> Bool {
         currentEntitlements.contains { productIDs.contains($0.productID) }
     }
@@ -133,6 +150,20 @@ public final class TaoolPurchases {
 
     @ObservationIgnored private var state: PurchasesState
     private let file: StateFile<PurchasesState>
+    private let accessFile: KitFile.Fetcher<SignedAccessFile>
+    /// taool's access groups as last heard, by key and past key: observed, so a view checking one redraws as they change.
+    private var accessGroups: [String: AccessFile.Group] = [:]
+    /// taool's public keys, which what adds access is checked against (`KitSignature.keys`).
+    private let keys: [String: String]
+    /// StoreKit's record of the app for this Apple Account, read once a launch.
+    private let appTransaction: @MainActor () async -> AppTransactionFacts?
+    /// taool's signed grants and access groups as last heard, each checked (`state.signedGrants`, `state.signedAccess`):
+    /// nil while there's none, or what's kept in its place isn't taool's.
+    @ObservationIgnored private var grants: GrantsStatement?
+    @ObservationIgnored private var access: AccessFile?
+    /// The Apple Account this device is on (its appTransactionID), once StoreKit has said this launch: another's grants
+    /// give nothing here.
+    @ObservationIgnored private var account: String?
     /// The one check-in, TaoolAnalytics', which this adds its part to, and whose user is who's signed in.
     let checkIns: CheckIns
     private let log = Logger(subsystem: "TaoolKit", category: "purchases")
@@ -146,11 +177,23 @@ public final class TaoolPurchases {
     @ObservationIgnored private var refreshing: Task<Bool, Never>?
     @ObservationIgnored private var updateSoon: Task<Void, Never>?
 
-    init(file: StateFile<PurchasesState> = .standard, checkIns: CheckIns = .shared) {
+    /// `keys` and `appTransaction`: taool's public keys and StoreKit's AppTransaction, unless a test says otherwise.
+    init(file: StateFile<PurchasesState> = .standard, session: URLSession = Kit.session, baseURL: URL = Kit.baseURL,
+         checkIns: CheckIns = .shared, keys: [String: String] = KitSignature.keys,
+         appTransaction: @escaping @MainActor () async -> AppTransactionFacts? = { await AppTransactionFacts.read() }) {
         self.file = file
+        accessFile = .init(SignedAccessFile.self, path: "v1/access", session: session, baseURL: baseURL)
         self.checkIns = checkIns
+        self.keys = keys
+        self.appTransaction = appTransaction
         state = file.read() ?? PurchasesState()
         saved = state
+        // What was kept counts only as taool signed it: anything else in its place is dropped with the next save.
+        grants = state.signedGrants.flatMap { GrantsStatement.verified($0, keys: keys) }
+        access = state.signedAccess.flatMap { AccessFile.verified($0, keys: keys) }
+        if grants == nil { state.signedGrants = nil }
+        if access == nil { state.signedAccess = nil }
+        applyAccess()
         recompute()
         checkIns.attach(self)
     }
@@ -162,8 +205,12 @@ public final class TaoolPurchases {
         guard !started else { return }
         started = true
         listen()
-        // What views read is worked out in a task, never while the view that called this is being drawn.
-        Task { recompute() }
+        // What views read is worked out in a task, never while the view that called this is being drawn: now by the key and
+        // bundle ID just passed, which what was kept must be for.
+        Task {
+            applyAccess()
+            recompute()
+        }
     }
 
     /// StoreKit's own news: a renewal, a refund, another device's purchase, Ask to Buy approved, a
@@ -242,7 +289,8 @@ public final class TaoolPurchases {
     private func recompute(now: Date = .now) {
         let signedIn = checkIns.userID != nil
         let otherUser = state.otherUserOf == checkIns.userID ? Set(state.otherUser) : []
-        let merged = Entitlements.merge(storeKit: state.cachedEntitlements, otherUser: otherUser, grants: state.grants, signedIn: signedIn, now: now)
+        let granted = grants.flatMap { $0.isFor(app: app, account: account) ? $0.running(at: now) : nil } ?? []
+        let merged = Entitlements.merge(storeKit: state.cachedEntitlements, otherUser: otherUser, grants: granted, signedIn: signedIn, now: now)
         if merged != currentEntitlements { currentEntitlements = merged }
         let used = Entitlements.isOnAnotherAccount(storeKit: state.cachedEntitlements, otherUser: otherUser, signedIn: signedIn)
         if used != isOnAnotherAccount { isOnAnotherAccount = used }
@@ -252,6 +300,65 @@ public final class TaoolPurchases {
         guard state != saved else { return }
         file.write(state)
         saved = state
+    }
+
+    /// Whether `entitlement` unlocks `access`: by taool's group whose key or past key it is, else by the constant's own.
+    private func unlocks(_ access: TaoolAccess, _ entitlement: Entitlement) -> Bool {
+        access.isUnlocked(by: entitlement, group: accessGroups[access.key])
+    }
+
+    /// The account's key and the app's bundle ID, once a modifier has passed them; nil before, when what was kept stands as
+    /// it is for the moment.
+    private var app: (key: String, bundleID: String?)? {
+        checkIns.key.isEmpty ? nil : (checkIns.key, checkIns.bundleID)
+    }
+
+    /// The access groups `has(_:)` checks: taool's as last heard, when they're this app's; else none, each `TaoolAccess` its
+    /// own fallback.
+    private func applyAccess() {
+        let groups = access.flatMap { file in app.map { file.isFor(key: $0.key, bundleID: $0.bundleID) } ?? true ? file.byKey : nil } ?? [:]
+        if groups != accessGroups { accessGroups = groups }
+    }
+
+    /// Which Apple Account this device is on, as StoreKit says, asked only while there are grants to check against it.
+    func readAccount() async {
+        guard grants != nil, let id = await appTransaction()?.id, id != account else { return }
+        account = id
+        recompute()
+    }
+
+    /// The app's access groups from taool, once a launch and then at most hourly; unchanged, offline or not answered, the
+    /// last ones stay. Taken only as taool signed them, for this key and app, and never an older statement than the one
+    /// kept; anything else leaves that as it was. An app taool doesn't know for the key has none, so each `TaoolAccess` is
+    /// its own fallback.
+    func fetchAccessIfDue(now: Date = .now) async {
+        guard let answer = await accessFile.fetchIfDue(key: checkIns.key, bundleID: checkIns.bundleID, fetchedAt: state.accessFetchedAt,
+                                                       now: now, log: log) else { return }
+        switch answer {
+        case .changed(let file, _):
+            // The one kept already was checked as it was read.
+            if let signed = file.signed, signed != state.signedAccess {
+                let kept = access.flatMap { $0.isFor(key: checkIns.key, bundleID: checkIns.bundleID) ? $0.issuedAt : nil }
+                if let heard = AccessFile.verified(signed, keys: keys), heard.isFor(key: checkIns.key, bundleID: checkIns.bundleID),
+                   heard.issuedAt >= kept ?? .distantPast {
+                    (state.signedAccess, access) = (signed, heard)
+                } else {
+                    Notice.once("taool's access groups for this app didn't check out (their signature, whose they are, or older than the ones kept), so the last ones stay.",
+                                log: log, level: .error)
+                }
+            } else if file.signed == nil {
+                Notice.once("taool sent this app's access groups unsigned, so the last ones stay, or each TaoolAccess is its own fallback.", log: log)
+            }
+            state.accessFetchedAt = now
+        case .unchanged:
+            state.accessFetchedAt = now
+        case .unknownApp:
+            (state.signedAccess, access, state.accessFetchedAt) = (nil, nil, now)
+        case .failed:
+            log.info("Couldn't reach taool for the app's access groups; the last ones stay.")
+        }
+        save()
+        applyAccess()
     }
 
     static func pending(_ transaction: VerificationResult<StoreKit.Transaction>) -> PurchasesState.Pending {
@@ -305,8 +412,11 @@ public final class TaoolPurchases {
 extension TaoolPurchases: CheckInContributor {
     package var pendingReason: CheckInReason? { state.pendingReason }
 
-    /// StoreKit read again (not for a second scene a moment later), all of it for a new user.
+    /// StoreKit read again (not for a second scene a moment later), all of it for a new user; and the access groups asked
+    /// for when due, never waited for, so neither the check-in nor what's unlocked waits on them.
     package func prepare(now: Date, userChanged: Bool) async {
+        Task { await fetchAccessIfDue(now: now) }
+        Task { await readAccount() }
         guard userChanged || now.timeIntervalSince(readAt ?? .distantPast) >= CheckIns.sameOpen else { return }
         // Marked before the read, so scenes becoming active together read StoreKit once.
         readAt = now
@@ -327,13 +437,24 @@ extension TaoolPurchases: CheckInContributor {
     static let itemsPerCheckIn = 50
 
     /// taool's answer kept: a list left out stays as it was. What went is never sent again, whether taool
-    /// took it, refused it, or the app isn't connected to Subscriptions yet.
+    /// took it, refused it, or the app isn't connected to Subscriptions yet. Grants count only as taool's signed
+    /// statement, for this key, app and Apple Account and the nonce this check-in sent; the plain list only ever says
+    /// there are none now, which takes access away and so needs no proof.
     package func checkedIn(_ outcome: CheckInOutcome, sent: [String]) {
         state.markSent(sent)
         switch outcome {
-        case .answered(let otherUser, let grants):
+        case .answered(let otherUser, let plain, let signed):
             if let otherUser { (state.otherUser, state.otherUserOf) = (otherUser, checkIns.userID) }
-            if let grants { state.grants = grants }
+            if let signed {
+                if let app, let statement = GrantsStatement.verified(signed.statement, keys: keys), statement.nonce == signed.nonce,
+                   statement.isFor(app: app, account: signed.account) {
+                    (state.signedGrants, grants, account) = (signed.statement, statement, signed.account)
+                } else {
+                    log.error("taool's grants didn't check out (their signature, or whose they are), so they're left as they were.")
+                }
+            } else if plain?.isEmpty == true {
+                (state.signedGrants, grants) = (nil, nil)
+            }
         case .refused:
             // Sending it again for this user won't help either.
             log.error("taool refused a purchases report as invalid, so it's dropped.")

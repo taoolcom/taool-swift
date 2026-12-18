@@ -3,6 +3,7 @@
 // TaoolKit: https://taool.com/docs
 
 import Foundation
+import TaoolCore
 
 /// Whether this install is out of date, from `TaoolUpdates.status(key:)`.
 public enum UpdateStatus: Sendable, Equatable {
@@ -16,6 +17,11 @@ public enum UpdateStatus: Sendable, Equatable {
     /// This version must update, but no version at or above the minimum runs on this OS.
     /// `requiredOSVersion` is the oldest OS a version at or above the minimum runs on, when known.
     case unsupported(requiredOSVersion: String?)
+
+    /// A newer version this device can install is out, but this one may still be used.
+    var isAvailable: Bool {
+        if case .available = self { true } else { false }
+    }
 }
 
 /// A version on the App Store, and the link to it. Its notes are on that App Store page.
@@ -29,14 +35,8 @@ public struct AppRelease: Sendable, Equatable {
         self.appStoreURL = appStoreURL
     }
 
-    /// The App Store app's own URL scheme, so the link skips the browser.
-    static func appStoreURL(appId: Int64) -> URL {
-        #if os(macOS)
-        URL(string: "macappstore://apps.apple.com/app/id\(appId)")!
-        #else
-        URL(string: "itms-apps://apps.apple.com/app/id\(appId)")!
-        #endif
-    }
+    /// The app's page on the App Store (`RunningApp.appStoreURL`).
+    static func appStoreURL(appId: Int64) -> URL { RunningApp.appStoreURL(appId: appId) }
 }
 
 /// Fake statuses for trying out the update UI. Only honored in DEBUG builds.

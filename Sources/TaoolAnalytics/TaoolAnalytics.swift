@@ -14,8 +14,8 @@ import TaoolCore
 ///     .taoolAnalytics(key: "taool_public_…")   // each scene's root view
 /// ```
 ///
-/// It's one check-in however many of TaoolKit's products the app links: TaoolPurchases and TaoolFlags check in through it
-/// too, so an app with either needs no `.taoolAnalytics`. Nothing blocks the app or throws, and nothing goes on every open.
+/// It's one check-in however many of TaoolKit's products the app links: TaoolPurchases, TaoolFlags, TaoolRatings and
+/// TaoolAnnouncements check in through it too, so an app with any of them needs no `.taoolAnalytics`. Nothing blocks the app or throws, and nothing goes on every open.
 public enum TaoolAnalytics {
     /// This user's Apple Account in your app, StoreKit's appTransactionID, for a support or debug screen: find the user by
     /// it in the taool app, to pick them for a flag or give them access. Nil while StoreKit can't say.
@@ -30,7 +30,7 @@ public enum TaoolAnalytics {
 
     /// How much the device tells taool about itself. Leave it at `.automatic` (recommended) to switch between
     /// standard and expanded in the taool app, with no app update; any other level is a code override, which
-    /// the taool app can't change, and shows beside its switch. Set with the `analytics:` of `.taoolAnalytics`, `.taoolPurchases`, `.taoolFlags` or `.taoolMilestones`;
+    /// the taool app can't change, and shows beside its switch. Set with the `analytics:` of any of TaoolKit's modifiers that check in;
     /// when the code asks for more than one level, the most private holds.
     public enum Level: Sendable, Hashable {
         /// **Recommended**, and the default: standard or expanded, switched in the taool app (TaoolKit →
@@ -82,7 +82,7 @@ public enum TaoolAnalytics {
 extension View {
     /// Counts the app's users with taool: put it on the root view of each scene. It checks in at a cold launch,
     /// then as the app becomes active or leaves when one is due (about every 6 hours), never on every open.
-    /// With TaoolPurchases or TaoolFlags, their modifier checks in already, so this isn't needed.
+    /// With TaoolPurchases, TaoolFlags, TaoolRatings or TaoolAnnouncements, their modifier checks in already, so this isn't needed.
     ///
     /// - Parameters:
     ///   - key: The account's key, from the taool app's TaoolKit page. Public: it's fine to ship in the app.

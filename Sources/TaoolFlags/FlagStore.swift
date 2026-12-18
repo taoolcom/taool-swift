@@ -5,7 +5,6 @@
 import Foundation
 import Observation
 import os
-import StoreKit
 import TaoolAnalytics
 import TaoolCore
 
@@ -84,7 +83,7 @@ final class FlagStore: FlagsCheckInListener {
     private let log = Logger(subsystem: "TaoolKit", category: "flags")
 
     init(file: StateFile<FlagState> = .standard, session: URLSession = Kit.session, baseURL: URL = Kit.baseURL,
-         checkIns: CheckIns = .shared, readFacts: @escaping @MainActor () async -> FlagFacts = { await FlagStore.deviceFacts() }) {
+         checkIns: CheckIns = .shared, readFacts: @escaping @MainActor () async -> FlagFacts = { await FlagFacts.device() }) {
         self.file = file
         self.session = session
         self.baseURL = baseURL
@@ -142,7 +141,7 @@ final class FlagStore: FlagsCheckInListener {
         let fetching = fetchDue ? Task { await fetch(now: now) } : nil
         var facts = await readFacts()
         await fetching?.value
-        if state.file?.asksForProducts == true { facts.products = await products() }
+        if state.file?.asksForProducts == true { facts.products = await Targeting.products(checkIns: checkIns) }
         state.facts = facts.keepingKnown(from: state.facts)
         save()
         activeAt = now
@@ -175,37 +174,26 @@ final class FlagStore: FlagsCheckInListener {
         // The key is checked by the check-in, which TaoolFlags always starts.
         let key = checkIns.key
         guard !key.isEmpty, let bundleID = checkIns.bundleID else { return }
-        var url = baseURL.appending(path: "v1/flags/\(bundleID)")
-        url.append(queryItems: [URLQueryItem(name: "key", value: key)])
         // So the taool app knows picks can't reach this device, and says so where they're made.
-        if !checkIns.checksIn { url.append(queryItems: [URLQueryItem(name: "analytics", value: "off")]) }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
-        if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+        let query = checkIns.checksIn ? [] : [URLQueryItem(name: "analytics", value: "off")]
         // Asked, whatever comes of it: a failure waits the interval too.
         fetchedAt = now
-        do {
-            let (data, response) = try await session.data(for: request)
-            let http = response as? HTTPURLResponse
-            switch http?.statusCode {
-            case 200:
-                let flags = try Kit.decoder.decode(FlagFile.self, from: data)
-                state.file = flags
-                etag = http?.value(forHTTPHeaderField: "ETag")
-                // A milestone rule before taool has said what this Apple Account reached: asked now, not at the next check-in.
-                if flags.asksMilestones, checkIns.checksIn, state.milestones?.account != state.facts.appTransactionID {
-                    Task { _ = await checkIns.checkIn(.milestone, at: .atOnce) }
-                }
-                if flags.picked == true, !checkIns.checksIn {
-                    Notice.once("Users are picked for this app's flags in taool, but analytics: .off keeps their values from this device. Use .minimal or higher to pick users.", log: log)
-                }
-            case 304:
-                break
-            case 404:
-                Notice.once("taool doesn't know \(bundleID) for this key. Is it one of your apps in taool, and is the key right?", log: log)
-            default:
-                log.info("taool didn't send the app's flags; the last ones stay.")
+        switch await KitFile.fetch(FlagFile.self, path: "v1/flags", key: key, bundleID: bundleID, query: query, etag: etag,
+                                   session: session, baseURL: baseURL) {
+        case .changed(let flags, let etag):
+            (state.file, self.etag) = (flags, etag)
+            // A milestone rule before taool has said what this Apple Account reached: asked now, not at the next check-in.
+            if flags.asksMilestones, checkIns.checksIn, state.milestones?.account != state.facts.appTransactionID {
+                Task { _ = await checkIns.checkIn(.milestone, at: .atOnce) }
             }
-        } catch {
+            if flags.picked == true, !checkIns.checksIn {
+                Notice.once("Users are picked for this app's flags in taool, but analytics: .off keeps their values from this device. Use .minimal or higher to pick users.", log: log)
+            }
+        case .unchanged:
+            break
+        case .unknownApp:
+            KitFile.noticeUnknownApp(bundleID, log: log)
+        case .failed:
             log.info("Couldn't reach taool for the app's flags; the last ones stay.")
         }
     }
@@ -251,40 +239,5 @@ final class FlagStore: FlagsCheckInListener {
         file.write(state)
         saved = state
     }
-
-    /// What the device knows about itself, read as the check-in reads it (`DeviceFacts`), so a rule and the taool app's
-    /// view of the user see the same.
-    static func deviceFacts() async -> FlagFacts {
-        // Neither waits on the other: both ask StoreKit.
-        async let territory = DeviceFacts.storefront()
-        async let appTransaction = AppTransactionFacts.read()
-        var facts = FlagFacts()
-        facts.readRunningApp()
-        facts.territory = await territory
-        if let transaction = await appTransaction {
-            (facts.appTransactionID, facts.isTestBuild, facts.downloadedAt) = (transaction.id, transaction.isTestBuild, transaction.downloadedAt)
-        }
-        return facts
-    }
-
-    /// The products that give access now, for a subscribed rule: in an app with TaoolPurchases, its own once it has read
-    /// StoreKit, so taool's grants count too and a rule goes by what the app gives; else what StoreKit says.
-    private func products() async -> Set<String> {
-        if let access = checkIns.accessProducts { return access }
-        var products = Set<String>()
-        for await result in Transaction.currentEntitlements {
-            // A non-renewing subscription stays here after it ends, so it gives nothing, as in TaoolPurchases.
-            if case .verified(let transaction) = result, transaction.revocationDate == nil, transaction.productType != .nonRenewable {
-                products.insert(transaction.productID)
-            }
-        }
-        return products
-    }
 }
 
-extension FlagFacts {
-    /// The running app's own facts, which never wait: its version, OS, kind of device and language.
-    @MainActor mutating func readRunningApp() {
-        (appVersion, osVersion, deviceKind, language) = (RunningApp.version, RunningApp.osVersion, RunningApp.deviceKind, RunningApp.language)
-    }
-}

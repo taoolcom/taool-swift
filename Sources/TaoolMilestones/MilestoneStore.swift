@@ -62,7 +62,7 @@ final class MilestoneStore: MilestonesCheckInPart {
     /// that isn't one, one this Apple Account reached before, or the app's code turning analytics off.
     @discardableResult
     func record(_ name: String, at: Date) async -> Bool {
-        guard Kit.isCodeName(name) else {
+        guard CodeName.isValid(name) else {
             Notice.once("Milestone \(name) isn't kept: a milestone's name needs letters, digits, \".\", \"_\" or \"-\" (up to 64).",
                         log: log, level: .error)
             return false

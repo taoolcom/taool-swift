@@ -5,7 +5,8 @@
 import Foundation
 import Observation
 import os
-import TaoolCore
+// `.taoolTint`, which TaoolAnnouncements re-exports too.
+@_exported import TaoolCore
 
 #if !os(iOS) && !os(macOS)
 // Update prompts and What's New go by the App Store's versions for the app's platform, which TaoolKit reads for iOS and
@@ -267,11 +268,14 @@ actor UpdateChecker {
     /// Requests under way, which a check at the same moment waits for.
     private var asking: [String: Task<UpdatePolicy?, Never>] = [:]
     private let log = Logger(subsystem: "TaoolKit", category: "updates")
+    /// Where the policy's language lock goes for every product's own text (`KitLanguage.current`).
+    private let languageLock: LanguageLock
 
-    init(session: URLSession = Kit.session, baseURL: URL = Kit.baseURL, file: StateFile<Kept> = .standard) {
+    init(session: URLSession = Kit.session, baseURL: URL = Kit.baseURL, file: StateFile<Kept> = .standard, languageLock: LanguageLock = .shared) {
         self.session = session
         self.baseURL = baseURL
         self.file = file
+        self.languageLock = languageLock
         let kept = file.read() ?? Kept()
         self.kept = kept
         savedAtLaunch = kept.policies.values.max { $0.fetchedAt < $1.fetchedAt }?.policy
@@ -299,6 +303,7 @@ actor UpdateChecker {
                 let policy = try await fetch(key: key, bundleID: bundleID, platform: platform)
                 kept.policies[id] = Saved(policy: policy, fetchedAt: now)
                 file.write(kept)
+                if let policy { languageLock.heard(policy.language, now: now) }
                 return policy
             } catch {
                 log.info("Update check failed, using the last answer: \(error.localizedDescription, privacy: .public)")
@@ -332,13 +337,4 @@ actor UpdateChecker {
 
 extension StateFile where State == UpdateChecker.Kept {
     static var standard: StateFile { inAppSupport("updates.json") }
-}
-
-/// What this install is.
-enum Device {
-    static var appName: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
-            ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String
-            ?? "This app"
-    }
 }

@@ -38,11 +38,14 @@ struct UpdateCheckerTests {
          "versions":[{"version":"1.2","releasedAt":"2026-09-22T16:35:34Z","minimumOsVersion":"26.0"}]}
         """.utf8)
 
+    private let languageLock = LanguageLock(file: StateFile(url: FileManager.default.temporaryDirectory.appending(path: "taoolkit-\(UUID())/language.json")))
+
     /// A checker as a fresh launch has it, keeping answers at `url`.
     private func checker(keptAt url: URL = FileManager.default.temporaryDirectory.appending(path: "taoolkit-\(UUID())/updates.json")) -> UpdateChecker {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StubProtocol.self]
-        return UpdateChecker(session: URLSession(configuration: config), baseURL: URL(string: "https://api.test")!, file: StateFile(url: url))
+        return UpdateChecker(session: URLSession(configuration: config), baseURL: URL(string: "https://api.test")!, file: StateFile(url: url),
+                             languageLock: languageLock)
     }
 
     init() { StubProtocol.requests = [] }
@@ -74,6 +77,16 @@ struct UpdateCheckerTests {
         StubProtocol.respond = { _ in nil }
         let offline = await checker.policy(key: "taool_k", bundleID: "com.example", platform: "ios", force: true, now: now.addingTimeInterval(120))
         #expect(offline?.minimumVersion == "1.1")
+    }
+
+    @Test func thePoliciesLanguageLock_isTaoolKitsOtherTexts() async {
+        let checker = checker()
+        StubProtocol.respond = { _ in (200, Data(#"{"appId":1,"versions":[],"language":"sv"}"#.utf8)) }
+        _ = await checker.policy(key: "taool_k", bundleID: "com.example", platform: "ios")
+        #expect(languageLock.language == "sv", "TaoolKit's other text speaks it from now")
+        StubProtocol.respond = { _ in (404, Data()) }
+        _ = await checker.policy(key: "taool_k", bundleID: "com.example", platform: "ios", force: true)
+        #expect(languageLock.language == "sv", "no answer isn't no lock")
     }
 
     @Test func checksAtTheSameMoment_shareOneRequest() async {

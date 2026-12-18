@@ -40,6 +40,27 @@ package protocol FlagsCheckInListener: AnyObject {
     func becameActive(now: Date) async
 }
 
+/// TaoolRatings' and TaoolAnnouncements' side of the check-in: what each counted since the last, which rides with the next
+/// check-in that goes with an AppTransaction, never one of its own, so counting them costs no request. Held weakly.
+@MainActor
+package protocol CheckInRider: AnyObject {
+    /// Adds what's waiting to a report about to go.
+    func ride(_ report: inout CheckInReport)
+    /// taool answered or refused the report: what it carried is never sent again, and what came since stays for the next.
+    func rode(_ report: CheckInReport)
+    /// taool answered the milestones this Apple Account reached on any of its devices, as it does while what a rider rode
+    /// asks about any (TaoolAnnouncements' audiences), and whether they may apply now (`transition`, as TaoolFlags' listener's).
+    func heard(_ milestones: ReachedMilestones, transition: Bool)
+    /// taool answered that this Apple Account (`account`, its appTransactionID) answered the rating banner, on any of its
+    /// devices (TaoolRatings).
+    func heardRatingAnswered(account: String)
+}
+
+package extension CheckInRider {
+    func heard(_ milestones: ReachedMilestones, transition: Bool) {}
+    func heardRatingAnswered(account: String) {}
+}
+
 /// TaoolMilestones' side of the check-in: the milestones an Apple Account reached that taool doesn't have, which go in the
 /// next check-in that proves that Apple Account, and make one go at once.
 @MainActor
@@ -58,14 +79,15 @@ package protocol MilestonesCheckInPart: AnyObject {
 /// What became of a purchases part.
 package enum CheckInOutcome: Sendable, Equatable {
     /// taool answered: about this Apple Account, its subscriptions that are another user's and its grants,
-    /// each nil when not worked out (always, while the app isn't connected to Subscriptions).
-    case answered(otherUser: [String]?, grants: [Grant]?)
+    /// each nil when not worked out (always, while the app isn't connected to Subscriptions). The plain grants only ever
+    /// take access away; `signed`, taool's signed statement of them, is what gives it, nil when the answer had none.
+    case answered(otherUser: [String]?, grants: [Grant]?, signed: SignedGrants? = nil)
     /// taool refused the report as malformed: sending it again won't help.
     case refused
 }
 
 /// The one check-in with taool, however many of TaoolKit's products the app links: TaoolAnalytics' modifier starts it,
-/// and so do TaoolPurchases' and TaoolFlags', which add their parts. Each scene's modifiers call it as the app becomes
+/// and so do TaoolPurchases', TaoolFlags', TaoolRatings' and TaoolAnnouncements', which add their parts. Each scene's modifiers call it as the app becomes
 /// active and as it leaves, and calls that overlap make one check-in. Due at a cold launch and then only now and then
 /// (`CheckInSchedule`), unless a purchase, a new user or the app asking needs one at once.
 @MainActor
@@ -75,7 +97,7 @@ package final class CheckIns {
 
     /// What started it, each with the level its code asks for and the user the app passes it.
     package enum Starter: Hashable, Sendable {
-        case analytics, purchases, flags, milestones
+        case analytics, purchases, flags, milestones, ratings, announcements
     }
 
     struct Settings {
@@ -97,6 +119,7 @@ package final class CheckIns {
     private weak var contributor: (any CheckInContributor)?
     private weak var flagsListener: (any FlagsCheckInListener)?
     private weak var milestones: (any MilestonesCheckInPart)?
+    private var riders: [WeakRider] = []
     private let log = Logger(subsystem: "TaoolKit", category: "check-in")
     private var checkInChain: Task<Bool, Never>?
     private var activating: Task<Void, Never>?
@@ -153,6 +176,12 @@ package final class CheckIns {
     /// TaoolMilestones, which adds what waits to the next report.
     package func attach(milestones part: any MilestonesCheckInPart) {
         milestones = part
+    }
+
+    /// TaoolRatings or TaoolAnnouncements, whose counts ride with every report; once each.
+    package func attach(rider: any CheckInRider) {
+        riders.removeAll { $0.rider == nil || $0.rider === rider }
+        riders.append(WeakRider(rider: rider))
     }
 
     /// The products that give access now as TaoolPurchases has them, taool's grants included; nil in an app without it, or
@@ -281,9 +310,14 @@ package final class CheckIns {
         let task = Task { _ = await checkIn(.launch, leaving: true) }
         leaving = task
         #if !os(macOS)
+        let done = DispatchSemaphore(value: 0)
         ProcessInfo.processInfo.performExpiringActivity(withReason: "TaoolKit check-in") { expired in
-            guard !expired else { return }
-            let done = DispatchSemaphore(value: 0)
+            // Out of time: the system calls a second time, and the first call, still waiting below, has to return as
+            // quickly as it can, so it stops waiting. The check-in is left to finish or fail on its own.
+            guard !expired else {
+                done.signal()
+                return
+            }
             Task { await task.value; done.signal() }
             _ = done.wait(timeout: .now() + 25)
         }
@@ -347,6 +381,8 @@ package final class CheckIns {
         let (contributor, flagsListener, userID) = (contributor, flagsListener, state.userID)
         let pendingReason = contributor?.pendingReason
         let next = contributor?.nextPart()
+        // With TaoolPurchases: what the answer's signed grants must carry back.
+        let nonce = next == nil ? nil : KitSignature.nonce()
         let flags = flagsListener.map { _ in CheckInReport.Flags() }
         let (level, opens, lastOpenedAt, openedDays, readAppTransaction) = (level, state.opens, state.lastOpenedAt, state.openedDays, appTransaction)
         // Neither waits on the other: both ask StoreKit.
@@ -360,11 +396,15 @@ package final class CheckIns {
         let milestonesPart = current.flatMap { app in milestones.map { (account: app.id, sent: $0.nextMilestones(for: app.id)) } }
             .flatMap { $0.sent.isEmpty ? nil : $0 }
         carriedMilestones = milestonesPart != nil
-        let report = CheckInReport(
+        var report = CheckInReport(
             reason: max(reason, pendingReason ?? reason, milestonesPart == nil ? reason : .milestone), appTransaction: current?.signed,
-            userId: userID, level: codeLevel.number, device: await device, purchases: next?.part, flush: leaving ? true : nil, flags: flags,
+            userId: userID, level: codeLevel.number, device: await device, purchases: next?.part, nonce: nonce, flush: leaving ? true : nil, flags: flags,
             // TaoolMilestones' part whenever it's in the app, empty while nothing's new, as TaoolFlags' is, so taool knows it's linked.
             previousAppTransaction: previous, milestones: milestonesPart?.sent ?? (milestones == nil ? nil : []))
+        // Riders only with the AppTransaction too: taool counts their parts only on a device it proves, and they forget what
+        // rode once answered, so without one they wait, as milestones do.
+        let riders = current == nil ? [] : riders.compactMap(\.rider)
+        for rider in riders { rider.ride(&report) }
 
         switch await client.send(report, key: settings.key, bundleID: bundleID) {
         case .answered(let answer):
@@ -382,10 +422,20 @@ package final class CheckIns {
             // What went is never sent again, whether taool took it or the app isn't connected yet. What's another user's is
             // about the user it carried, so it's left out once another has signed in.
             let otherUser = userID == state.userID ? answer.otherUser : nil
-            if let next { contributor?.checkedIn(.answered(otherUser: otherUser, grants: answer.grants), sent: next.sent) }
+            // Signed grants count only with the nonce this check-in sent and the Apple Account it proved.
+            let signed = answer.signedGrants.flatMap { statement in
+                nonce.flatMap { nonce in current.map { SignedGrants(statement: statement, nonce: nonce, account: $0.id) } }
+            }
+            if let next { contributor?.checkedIn(.answered(otherUser: otherUser, grants: answer.grants, signed: signed), sent: next.sent) }
             if let milestonesPart { milestones?.checkedIn(milestonesPart.sent, account: milestonesPart.account) }
             let reached = current.flatMap { app in answer.milestones.map { ReachedMilestones(account: app.id, names: $0) } }
             flagsListener?.checkedIn(flags: answer.flags, userFlags: answer.userFlags, milestones: reached, userID: userID, transition: transition)
+            let answeredBy = answer.ratingAnswered == true ? current?.id : nil
+            for rider in riders {
+                rider.rode(report)
+                if let reached { rider.heard(reached, transition: transition) }
+                if let answeredBy { rider.heardRatingAnswered(account: answeredBy) }
+            }
             return .answered
         case .refused:
             log.error("taool refused a check-in as invalid, so it's dropped.")
@@ -393,9 +443,10 @@ package final class CheckIns {
             save()
             if let next { contributor?.checkedIn(.refused, sent: next.sent) }
             if let milestonesPart { milestones?.checkedIn(milestonesPart.sent, account: milestonesPart.account) }
+            for rider in riders { rider.rode(report) }
             return .answered
         case .unknownApp:
-            Notice.once("taool doesn't know \(bundleID) for this key. Is it one of your apps in taool, and is the key right?", log: log)
+            KitFile.noticeUnknownApp(bundleID, log: log)
             state.backoffUntil = now.addingTimeInterval(CheckInSchedule.daily)
             save()
             return .failed
@@ -419,4 +470,9 @@ package final class CheckIns {
     private func save() {
         file.write(state)
     }
+}
+
+/// A rider the check-in holds without keeping it alive.
+private struct WeakRider {
+    weak var rider: (any CheckInRider)?
 }

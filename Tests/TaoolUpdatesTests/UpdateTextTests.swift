@@ -7,7 +7,7 @@ import TaoolCore
 import Testing
 @testable import TaoolUpdates
 
-struct UpdateLanguageTests {
+struct KitLanguageTests {
     @Test func theAppsLanguage_notTheDevices() {
         #expect(RunningApp.language(preferred: ["sv", "en"], development: "en") == "sv")
         #expect(RunningApp.language(preferred: ["Base"], development: "de") == "de", "Base is the development language")
@@ -24,12 +24,12 @@ struct UpdateLanguageTests {
         ("no", "nb"), ("nb-NO", "nb"), ("iw", "he"),
     ])
     func closestOfTaoolKitsLanguages(identifier: String, expected: String) {
-        #expect(UpdateLanguage.closest(to: identifier, in: TaoolUpdates.languages) == expected)
+        #expect(KitLanguage.closest(to: identifier, in: KitLanguage.all) == expected)
     }
 
     @Test func noneInThatLanguage_nil() {
-        #expect(UpdateLanguage.closest(to: "is", in: TaoolUpdates.languages) == nil)
-        #expect(UpdateLanguage.closest(to: "zh-Hant", in: ["zh-Hans", "en"]) == nil, "never another script")
+        #expect(KitLanguage.closest(to: "is", in: KitLanguage.all) == nil)
+        #expect(KitLanguage.closest(to: "zh-Hant", in: ["zh-Hans", "en"]) == nil, "never another script")
         #expect(UpdateStrings(language: "is").language == "en", "TaoolKit's own text falls back to English")
     }
 
@@ -165,7 +165,7 @@ struct UpdateStringsTests {
     @Test func everyLanguage_hasEveryString() throws {
         let english = try strings("en")
         #expect(english.count == 13)
-        for language in TaoolUpdates.languages {
+        for language in KitLanguage.all {
             let table = try strings(language)
             #expect(Set(table.keys) == Set(english.keys), "\(language)")
             for (key, value) in english {

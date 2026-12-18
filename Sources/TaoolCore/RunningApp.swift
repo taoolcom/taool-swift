@@ -12,6 +12,21 @@ package enum RunningApp {
     /// CFBundleShortVersionString, "2.5".
     package static var version: String? { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String }
 
+    /// The name people see under its icon: CFBundleDisplayName, else CFBundleName.
+    package static var name: String? {
+        (Bundle.main.localizedInfoDictionary?["CFBundleDisplayName"] ?? Bundle.main.infoDictionary?["CFBundleDisplayName"]
+            ?? Bundle.main.infoDictionary?["CFBundleName"]) as? String
+    }
+
+    /// An app's page on the App Store, by the App Store app's own URL scheme, so the link skips the browser.
+    package static func appStoreURL(appId: Int64) -> URL {
+        #if os(macOS)
+        URL(string: "macappstore://apps.apple.com/app/id\(appId)")!
+        #else
+        URL(string: "itms-apps://apps.apple.com/app/id\(appId)")!
+        #endif
+    }
+
     /// CFBundleVersion, "211".
     package static var build: String? { Bundle.main.infoDictionary?["CFBundleVersion"] as? String }
 
@@ -48,6 +63,23 @@ package enum RunningApp {
         }
         #endif
     }
+
+    /// The hardware model, "iPhone17,1" or "Mac16,1" (the simulated one in the simulator); nil if it can't be read. A Mac's
+    /// is `hw.model`, Mac Catalyst's and an iPad app's on a Mac too, where `hw.machine` is only "arm64".
+    package static let model: String? = {
+        if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] { return simulated }
+        #if os(macOS)
+        let name = "hw.model"
+        #else
+        let name = ProcessInfo.processInfo.isMacCatalystApp ? "hw.model" : "hw.machine"
+        #endif
+        var size = 0
+        guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 0 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctlbyname(name, &buffer, &size, nil, 0) == 0 else { return nil }
+        let model = String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self)
+        return model.isEmpty ? nil : model
+    }()
 
     /// "27.0.1".
     package static var osVersion: String {

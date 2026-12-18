@@ -42,7 +42,7 @@ package struct DeviceFacts: Encodable, Sendable, Equatable {
         guard level == .expanded else { return facts }
         facts.osVersion = RunningApp.osVersion
         facts.deviceKind = RunningApp.deviceKind
-        facts.model = model
+        facts.model = RunningApp.model
         facts.opens = opens > 0 ? opens : nil
         facts.lastOpenedAt = lastOpenedAt
         facts.openedDays = openedDays.isEmpty ? nil : openedDays
@@ -66,21 +66,4 @@ package struct DeviceFacts: Encodable, Sendable, Equatable {
 
     /// The App Store country, as StoreKit names it ("SWE"), which TaoolFlags' rules compare too.
     package static func storefront() async -> String? { await Storefront.current?.countryCode }
-
-    /// The hardware model, "iPhone17,1" or "Mac16,1" (the simulated one in the simulator); nil if it can't be read. A Mac's
-    /// is `hw.model`, Mac Catalyst's and an iPad app's on a Mac too, where `hw.machine` is only "arm64".
-    static let model: String? = {
-        if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] { return simulated }
-        #if os(macOS)
-        let name = "hw.model"
-        #else
-        let name = ProcessInfo.processInfo.isMacCatalystApp ? "hw.model" : "hw.machine"
-        #endif
-        var size = 0
-        guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 0 else { return nil }
-        var buffer = [UInt8](repeating: 0, count: size)
-        guard sysctlbyname(name, &buffer, &size, nil, 0) == 0 else { return nil }
-        let model = String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self)
-        return model.isEmpty ? nil : model
-    }()
 }

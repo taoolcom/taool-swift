@@ -26,15 +26,6 @@ public struct UpdatePromptText: Sendable, Equatable {
     }
 }
 
-extension TaoolUpdates {
-    /// The languages TaoolKit's own text comes in, BCP 47, English first.
-    static let languages = [
-        "en", "ar", "ca", "cs", "da", "de", "el", "es", "es-MX", "fi", "fr", "fr-CA", "he", "hi", "hr", "hu",
-        "id", "it", "ja", "ko", "ms", "nb", "nl", "pl", "pt-BR", "pt-PT", "ro", "ru", "sk", "sv", "th", "tr",
-        "uk", "vi", "zh-Hans", "zh-Hant", "zh-HK",
-    ]
-}
-
 extension UpdateStatus {
     /// What `.taoolUpdatePrompts(key:)` would say about this status, for your own UI: your message from
     /// the taool app, or TaoolKit's own text, in the language the app runs in or the one you
@@ -64,10 +55,10 @@ struct UpdateWording: Sendable, Equatable {
     /// TaoolKit's own text in the closest of its languages to `language`.
     let strings: UpdateStrings
 
-    /// TaoolKit's own text in the app's language, until a check says more.
+    /// TaoolKit's own text, until a check says more.
     static let initial = UpdateWording(policy: nil)
 
-    init(language: String, messages: [UpdateMessage] = [], minimumVersion: String? = nil, appName: String = Device.appName) {
+    init(language: String, messages: [UpdateMessage] = [], minimumVersion: String? = nil, appName: String = RunningApp.name ?? "This app") {
         self.language = language
         self.messages = messages
         self.minimumVersion = minimumVersion
@@ -75,8 +66,9 @@ struct UpdateWording: Sendable, Equatable {
         strings = UpdateStrings(language: language)
     }
 
-    /// A policy's lock and messages; without a lock, the app's language.
-    init(policy: UpdatePolicy?, appLanguage: String = RunningApp.language) {
+    /// A policy's lock and messages; without a lock, `appLanguage`: the lock last heard (another product's answer may have said
+    /// it since the policy was), else the language the app runs in.
+    init(policy: UpdatePolicy?, appLanguage: String = KitLanguage.current) {
         self.init(language: policy?.language ?? appLanguage, messages: policy?.messages ?? [], minimumVersion: policy?.minimumVersion)
     }
 
@@ -140,7 +132,7 @@ struct UpdateWording: Sendable, Equatable {
         } + ofKind.filter { $0.version == nil }
 
         for message in candidates {
-            guard let language = UpdateLanguage.closest(to: language, in: Array(message.texts.keys)),
+            guard let language = KitLanguage.closest(to: language, in: Array(message.texts.keys)),
                   let text = message.texts[language]?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty
             else { continue }
             if text.contains("{version}") && version == nil { continue }
@@ -153,81 +145,20 @@ struct UpdateWording: Sendable, Equatable {
 /// TaoolKit's own text in one of its languages, read from that language's table rather than
 /// through `Bundle.module`'s lookup, which follows the device's languages and not the app's.
 struct UpdateStrings: Sendable, Equatable {
-    /// One of `TaoolUpdates.languages`.
+    /// One of `KitLanguage.all`.
     let language: String
 
     init(language: String) {
-        self.language = UpdateLanguage.closest(to: language, in: TaoolUpdates.languages) ?? "en"
+        self.language = KitLanguage.closest(to: language)
     }
 
     /// The text, or English's where this language lacks it.
-    subscript(key: String) -> String {
-        let english = Self.tables["en"]?.localizedString(forKey: key, value: key, table: nil) ?? key
-        return Self.tables[language]?.localizedString(forKey: key, value: english, table: nil) ?? english
-    }
+    subscript(key: String) -> String { KitLanguage.text(key, language: language, tables: Self.tables) }
 
     func format(_ key: String, _ arguments: CVarArg...) -> String {
         String(format: self[key], arguments: arguments)
     }
 
-    /// Each language's `.lproj`, by its name in `TaoolUpdates.languages`.
-    static let tables: [String: Bundle] = {
-        var tables: [String: Bundle] = [:]
-        for name in Bundle.module.localizations {
-            let normalized = UpdateLanguage.normalized(name)
-            guard let language = TaoolUpdates.languages.first(where: { $0.caseInsensitiveCompare(normalized) == .orderedSame }),
-                  let path = Bundle.module.path(forResource: name, ofType: "lproj"), let bundle = Bundle(path: path)
-            else { continue }
-            tables[language] = bundle
-        }
-        return tables
-    }()
-}
-
-/// Which language the prompts speak.
-enum UpdateLanguage {
-    /// The closest of `candidates` to `identifier`: the same one, else the same language and
-    /// script in the nearest region ("es-AR" → "es-MX", "pt" → "pt-BR"). Never another script:
-    /// "zh-HK" is never "zh-Hans". Nil when none is in that language.
-    static func closest(to identifier: String, in candidates: [String]) -> String? {
-        let wanted = normalized(identifier)
-        if let same = candidates.first(where: { normalized($0).caseInsensitiveCompare(wanted) == .orderedSame }) { return same }
-
-        let target = Locale.Language(identifier: Locale.Language(identifier: wanted).maximalIdentifier)
-        let regions = containingRegions(target.region)
-        var best: (candidate: String, distance: Int, hasRegion: Bool)?
-        for candidate in candidates {
-            let given = Locale.Language(identifier: normalized(candidate))
-            let language = Locale.Language(identifier: given.maximalIdentifier)
-            guard language.languageCode == target.languageCode, language.script == target.script else { continue }
-            // How far up the target's regions the nearest one both are in: a country, then its
-            // part of the world, then the world.
-            let distance = containingRegions(language.region).compactMap { regions.firstIndex(of: $0) }.min() ?? regions.count
-            // A tie goes to the language's general form ("fr" over "fr-CA" for Belgium), then the list's order.
-            let hasRegion = given.region != nil
-            if best.map({ distance < $0.distance || distance == $0.distance && !hasRegion && $0.hasRegion }) ?? true {
-                best = (candidate, distance, hasRegion)
-            }
-        }
-        return best?.candidate
-    }
-
-    /// Hyphens, and Norwegian as Bokmål: iOS says "nb", some apps' folders "no".
-    static func normalized(_ identifier: String) -> String {
-        let hyphenated = identifier.replacingOccurrences(of: "_", with: "-")
-        let parts = hyphenated.split(separator: "-", maxSplits: 1)
-        guard parts.first?.lowercased() == "no" else { return hyphenated }
-        return (["nb"] + parts.dropFirst()).joined(separator: "-")
-    }
-
-    /// A region and the ones it's in, up to the world. Latin America ("es-419") is in the Americas.
-    private static func containingRegions(_ region: Locale.Region?) -> [String] {
-        var chain: [String] = []
-        var next = region
-        while let region = next {
-            chain.append(region.identifier)
-            next = region.identifier == "419" ? Locale.Region("019") : region.containingRegion
-        }
-        return chain
-    }
+    /// Each language's `.lproj`, by its name in `KitLanguage.all`.
+    static let tables = KitLanguage.tables(in: .module)
 }

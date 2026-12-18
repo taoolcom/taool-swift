@@ -19,6 +19,8 @@ let package = Package(
         .library(name: "TaoolPurchases", targets: ["TaoolPurchases"]),
         .library(name: "TaoolFlags", targets: ["TaoolFlags"]),
         .library(name: "TaoolMilestones", targets: ["TaoolMilestones"]),
+        .library(name: "TaoolRatings", targets: ["TaoolRatings"]),
+        .library(name: "TaoolAnnouncements", targets: ["TaoolAnnouncements"]),
     ],
     targets: [
         // What the products share, never a product of its own: it sends nothing by itself.
@@ -43,11 +45,24 @@ let package = Package(
         // Declares, on top of TaoolAnalytics', product interaction (the milestones the app records) and a user ID, for analytics,
         // not linked to the user, as TaoolExperiments' are: linked only when the app passes its own user ID.
         .target(name: "TaoolMilestones", dependencies: ["TaoolAnalytics", "TaoolCore"], resources: [.copy("PrivacyInfo.xcprivacy")]),
+        // Declares, on top of TaoolAnalytics', product interaction (the moments the app records, the rating prompts asked,
+        // the banner's answer and `ReviewLink`'s taps), for analytics and, as the answer is kept so it never asks that Apple
+        // Account again, app functionality, not linked to the user. What its audiences read about the device stays on it.
+        // The string catalog is its banner's and `ReviewLink`'s words. iOS, macOS and visionOS, where the App Store has a
+        // rating prompt.
+        .target(name: "TaoolRatings", dependencies: ["TaoolAnalytics", "TaoolCore"],
+                resources: [.copy("PrivacyInfo.xcprivacy"), .process("Localizable.xcstrings")]),
+        // Declares, on top of TaoolAnalytics', product interaction (the announcements shown and tapped), for analytics, not linked
+        // to the user. What its audiences read about the device stays on it. The string catalog is its close button's label.
+        .target(name: "TaoolAnnouncements", dependencies: ["TaoolAnalytics", "TaoolCore"],
+                resources: [.copy("PrivacyInfo.xcprivacy"), .process("Localizable.xcstrings")]),
         .testTarget(name: "TaoolUpdatesTests", dependencies: ["TaoolUpdates", "TaoolCore"]),
         .testTarget(name: "TaoolExperimentsTests", dependencies: ["TaoolExperiments", "TaoolCore"]),
         .testTarget(name: "TaoolAnalyticsTests", dependencies: ["TaoolAnalytics", "TaoolCore"]),
         .testTarget(name: "TaoolPurchasesTests", dependencies: ["TaoolPurchases", "TaoolAnalytics", "TaoolCore"]),
         .testTarget(name: "TaoolFlagsTests", dependencies: ["TaoolFlags", "TaoolAnalytics", "TaoolCore"]),
         .testTarget(name: "TaoolMilestonesTests", dependencies: ["TaoolMilestones", "TaoolAnalytics", "TaoolCore"]),
+        .testTarget(name: "TaoolRatingsTests", dependencies: ["TaoolRatings", "TaoolAnalytics", "TaoolCore"]),
+        .testTarget(name: "TaoolAnnouncementsTests", dependencies: ["TaoolAnnouncements", "TaoolAnalytics", "TaoolCore"]),
     ]
 )

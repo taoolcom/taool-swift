@@ -7,10 +7,10 @@ import TaoolAnalytics
 import TaoolCore
 
 /// What TaoolPurchases keeps on the device between launches: the signed items queued for taool and the
-/// ones it has (so nothing is sent twice), what taool last said about this Apple Account (grants, and
-/// subscriptions that are another user's), and the last entitlements StoreKit gave (so `hasAccess` is
-/// right the moment the app starts). When to check in and the analytics are the check-in's own
-/// (TaoolAnalytics).
+/// ones it has (so nothing is sent twice), what taool last said about this Apple Account (its grants, as
+/// taool signed them, and subscriptions that are another user's), the last entitlements StoreKit gave (so
+/// `has(_:)` is right the moment the app starts), and the app's access groups as taool last signed them.
+/// When to check in and the analytics are the check-in's own (TaoolAnalytics).
 struct PurchasesState: FileState, Equatable {
     /// A signed transaction ("t…") or renewal info ("r…") waiting for a check-in, by what it says
     /// (`TaoolPurchases.pending`).
@@ -41,9 +41,16 @@ struct PurchasesState: FileState, Equatable {
     var otherUser: [String] = []
     /// Who `otherUser` was answered for: it's theirs alone, so another user signed in has StoreKit's answer until taool's.
     var otherUserOf: String?
-    var grants: [Grant] = []
+    /// This Apple Account's grants as taool's signed statement (`GrantsStatement`), nil while it has none: kept as taool
+    /// signed it, never as a list, so nothing added to this file gives access.
+    var signedGrants: String?
 
     var cachedEntitlements: [TaoolPurchases.Entitlement] = []
+
+    /// The app's access groups as taool's signed statement (`AccessFile`), nil until taool has sent them (each
+    /// `TaoolAccess` its own fallback until then), and when taool last answered for them, `RefreshSchedule`'s.
+    var signedAccess: String?
+    var accessFetchedAt: Date?
 
     /// Queues a signed item unless taool has it or it's queued; `again` queues it whatever taool has
     /// (a restore, a new user). A purchase or restore marks it to move to the user signed in, one already

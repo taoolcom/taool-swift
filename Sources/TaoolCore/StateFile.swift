@@ -13,7 +13,8 @@ package protocol FileState: Codable, Sendable {
 /// A state kept on the device in a file of its own, written whole and atomically: never in the app's defaults, which the
 /// app's own code reads, syncs and clears. Each of TaoolKit's products keeps its own.
 package final class StateFile<State: FileState>: Sendable {
-    private let url: URL
+    /// Where it's kept: files a state names rather than holds go beside it (screenshots waiting to be sent).
+    package let url: URL
     /// The file is there but couldn't be read, as before the device's first unlock: never written over this launch.
     private let isLocked = OSAllocatedUnfairLock(initialState: false)
     private let log = Logger(subsystem: "TaoolKit", category: "state")
@@ -58,6 +59,9 @@ package final class StateFile<State: FileState>: Sendable {
         log.error("Couldn't read TaoolKit's \(self.url.lastPathComponent, privacy: .public), so it starts fresh.")
         return nil
     }
+
+    /// The last `read()` found the file but couldn't read it (before the device's first unlock): what it holds isn't known.
+    package var isUnreadable: Bool { isLocked.withLock { $0 } }
 
     package func write(_ state: State) {
         guard !isLocked.withLock({ $0 }) else { return }

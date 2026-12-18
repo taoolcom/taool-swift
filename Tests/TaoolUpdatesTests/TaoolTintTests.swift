@@ -3,8 +3,8 @@
 // TaoolKit: https://taool.com/docs
 
 import SwiftUI
+import TaoolCore
 import Testing
-@testable import TaoolUpdates
 
 @MainActor
 struct TaoolTintTests {

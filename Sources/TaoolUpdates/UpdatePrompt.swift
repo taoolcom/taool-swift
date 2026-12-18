@@ -188,6 +188,10 @@ struct UpdatePromptsModifier: ViewModifier {
             }
             .animation(.default, value: cover)
             .animation(.default, value: status)
+            // So a rating prompt or an announcement never shows over it (TaoolRatings, TaoolAnnouncements).
+            .onChange(of: cover != nil, initial: true) { KitCovers.shared.updateRequired = $1 }
+            // So no one is asked to rate the version a newer one may have fixed (TaoolRatings).
+            .onChange(of: status.isAvailable, initial: true) { KitCovers.shared.updateAvailable = $1 }
             .updateSceneUse(key: key, bundleID: bundleID)
             // Each 426, which asks taool again only while it has never answered.
             .task(id: requirement.refusals) {
@@ -431,21 +435,11 @@ struct UpdateRequiredContent: View {
     }
 }
 
-extension Device {
+/// What this install is.
+enum Device {
     /// iOS, iPadOS or macOS, as the update-not-available screen names the OS to update.
     @MainActor static var osName: String {
         RunningApp.platform == "macos" ? "macOS" : RunningApp.deviceKind == "pad" ? "iPadOS" : "iOS"
-    }
-}
-
-private extension View {
-    /// Liquid Glass where the OS has it, a material before that.
-    @ViewBuilder func bannerBackground() -> some View {
-        if #available(iOS 26, macOS 26, *) {
-            glassEffect(.regular, in: .rect(cornerRadius: 20))
-        } else {
-            background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
     }
 }
 

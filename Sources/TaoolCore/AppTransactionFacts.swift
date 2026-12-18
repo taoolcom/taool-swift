@@ -16,12 +16,14 @@ package struct AppTransactionFacts: Sendable {
     /// When this Apple Account first downloaded the app; nil outside the App Store, whose sandbox gives every Apple Account
     /// the same fake date (1 August 2013).
     package let downloadedAt: Date?
+    /// The app's App Store ID; nil outside the App Store.
+    package let appID: UInt64?
 
     /// A TestFlight or development build.
     package var isTestBuild: Bool { environment != .production }
 
-    package init(signed: String, id: String, environment: AppStore.Environment, downloadedAt: Date?) {
-        (self.signed, self.id, self.environment, self.downloadedAt) = (signed, id, environment, downloadedAt)
+    package init(signed: String, id: String, environment: AppStore.Environment, downloadedAt: Date?, appID: UInt64? = nil) {
+        (self.signed, self.id, self.environment, self.downloadedAt, self.appID) = (signed, id, environment, downloadedAt, appID)
     }
 
     /// This launch's, once read.
@@ -37,6 +39,8 @@ package struct AppTransactionFacts: Sendable {
         reading = task
         current = await task.value
         reading = nil
+        // Who the Apple Account is, for every product from now (`AppleAccount`).
+        if let id = current?.id { AppleAccount.shared.heard(id) }
         return current
     }
 
@@ -47,6 +51,7 @@ package struct AppTransactionFacts: Sendable {
         }
         return AppTransactionFacts(signed: result.jwsRepresentation, id: transaction.appTransactionID,
                                    environment: transaction.environment,
-                                   downloadedAt: transaction.environment == .production ? transaction.originalPurchaseDate : nil)
+                                   downloadedAt: transaction.environment == .production ? transaction.originalPurchaseDate : nil,
+                                   appID: transaction.appID)
     }
 }
